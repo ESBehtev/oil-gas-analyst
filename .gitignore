@@ -1,0 +1,11 @@
+.local/
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+data/reports/*
+!data/reports/.gitkeep
+data/index/
