@@ -16,7 +16,7 @@ class E5:
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError as error:
-            raise RuntimeError("Установите зависимости из requirements-rag.txt.") from error
+            raise RuntimeError("Установите зависимости из requirements.txt.") from error
         self.model = SentenceTransformer(MODEL, revision=MODEL_REVISION, device="cpu")
         self.size = self.model.get_sentence_embedding_dimension()
 

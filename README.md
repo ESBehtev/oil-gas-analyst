@@ -92,7 +92,7 @@ GitHub Actions. Датасет и PDF хранятся вне Git. Поиск п
 Из корня проекта, в том же Python-окружении, где собран корпус:
 
 ```bash
-python3 -m pip install -r requirements-rag.txt
+python3 -m pip install -r requirements.txt
 docker compose up -d qdrant
 python3 -m scripts.index_reports
 python3 -m analyst --rag 'Что в отчётах EIA говорится о цене Brent?'
