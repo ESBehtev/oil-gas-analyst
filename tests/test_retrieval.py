@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, call
 
-from analyst.retrieval import ReportSearch, report_answer
+from analyst.retrieval import ReportSearch, ranked_evidence, report_answer
 from scripts.index_reports import index_reports
 
 
@@ -56,7 +56,7 @@ class RetrievalTests(unittest.TestCase):
 
     def test_russian_query_preserves_source_and_handles_no_hits(self):
         client = Mock()
-        client.request.side_effect = [{"points": [{"payload": CHUNK}]}, {"points": []}]
+        client.request.side_effect = [{"points": [{"score": 0.8, "payload": CHUNK}]}, {"points": []}]
         embedder = Mock()
         embedder.encode.return_value = [[0.6, 0.8]]
         search = ReportSearch(client, embedder)
@@ -64,5 +64,14 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(answer.evidence[0].locator, CHUNK["locator"])
         self.assertEqual(answer.evidence[0].excerpt, CHUNK["text"])
         self.assertEqual(embedder.encode.call_args, call(["Что в отчёте сказано о Brent?"], "query"))
-        self.assertEqual(client.request.call_args.args[2]["limit"], 5)
+        self.assertEqual(client.request.call_args.args[2]["limit"], 20)
         self.assertEqual(report_answer("Вопрос без совпадений", search).evidence, ())
+
+    def test_price_value_beats_source_note_even_outside_semantic_candidates(self):
+        note = {**CHUNK, "id": "note", "locator": "report.pdf#page=32",
+                "text": "WTI and Brent crude oil spot prices are from Refinitiv. Retail gasoline prices $3.50."}
+        table = {**CHUNK, "text": "Brent crude oil spot price (dollars per barrel) $82 $82 $79"}
+        result = ranked_evidence("Что говорится о цене Brent?", [{"score": 0.99, "payload": note}],
+                                 [note, table], 5)
+        self.assertEqual(result.items[0].locator, CHUNK["locator"])
+        self.assertEqual(result.items[1].locator, note["locator"])

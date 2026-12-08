@@ -3,7 +3,7 @@ import json
 from dataclasses import asdict
 
 from .demo import QUESTIONS, run_demo
-from .retrieval import E5, QDRANT_URL, Qdrant, ReportSearch, report_answer
+from .retrieval import DATASET, E5, LocalReportSearch, QDRANT_URL, Qdrant, ReportSearch, load_records, report_answer
 
 
 def main() -> None:
@@ -11,15 +11,23 @@ def main() -> None:
     parser.add_argument("question", nargs="?", help="Без аргументов выполняются пять сценариев.")
     parser.add_argument("--rag", action="store_true", help="Поиск и выдержки из реальных отчётов EIA.")
     parser.add_argument("--qdrant-url", default=QDRANT_URL)
+    parser.add_argument("--local", action="store_true", help="Искать по локальному JSONL без Qdrant.")
     args = parser.parse_args()
+    if args.local and not args.rag:
+        parser.error("--local используется вместе с --rag.")
     if args.rag:
         if args.question is None or not 1 <= len(args.question.strip()) <= 2000:
             parser.error("--rag требует вопрос длиной от 1 до 2000 символов.")
         try:
-            client = Qdrant(args.qdrant_url)
-            if client.request("GET", "/collections/steo", missing_ok=True) is None:
-                parser.exit(1, "Индекс STEO отсутствует. Запустите python -m scripts.index_reports.\n")
-            result = report_answer(args.question, ReportSearch(client, E5()))
+            if args.local:
+                reports = LocalReportSearch(load_records(DATASET), E5())
+            else:
+                client = Qdrant(args.qdrant_url)
+                if client.request("GET", "/collections/steo", missing_ok=True) is None:
+                    parser.exit(1, "Индекс STEO отсутствует. Запустите python -m scripts.index_reports.\n")
+                records = load_records(DATASET) if DATASET.exists() else ()
+                reports = ReportSearch(client, E5(), records=records)
+            result = report_answer(args.question, reports)
         except (OSError, RuntimeError, ValueError) as exc:
             parser.exit(1, f"{exc}\n")
         print(json.dumps({"mode": "rag", "question": args.question, **asdict(result)}, ensure_ascii=False))
