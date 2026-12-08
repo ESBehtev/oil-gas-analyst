@@ -1,0 +1,59 @@
+name: Refresh EIA STEO corpus
+
+on:
+  push:
+    branches:
+      - main
+      - feat/report-corpus
+    paths:
+      - '.github/workflows/steo-corpus.yml'
+      - 'analyst/ingest.py'
+      - 'data/report_sources.json'
+      - 'scripts/fetch_latest_report.py'
+      - 'scripts/update_corpus.py'
+  schedule:
+    - cron: '41 10 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: steo-corpus-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CORPUS_CACHE: steo-v1-${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pypdf==6.1.3
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/reports
+            data/index/steo/shards
+          key: ${{ env.CORPUS_CACHE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ env.CORPUS_CACHE }}-
+      - run: python -m scripts.update_corpus
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && hashFiles('data/index/steo/shards/*.jsonl') != '' }}
+        with:
+          path: |
+            data/reports
+            data/index/steo/shards
+          key: ${{ env.CORPUS_CACHE }}-${{ hashFiles('data/index/steo/shards/*.jsonl') }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && hashFiles('data/index/steo/steo.jsonl') != '' }}
+        with:
+          name: eia-steo-corpus
+          path: data/index/steo/steo.jsonl
+          retention-days: 7
+          if-no-files-found: error

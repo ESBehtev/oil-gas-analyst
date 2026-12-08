@@ -9,8 +9,6 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urljoin
 from urllib.request import urlopen
 
-
-
 ARCHIVE_URL = "https://www.eia.gov/outlooks/steo/outlook.php"
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 ISSUE_URL = re.compile(
@@ -43,7 +41,7 @@ class ArchiveRows(HTMLParser):
             self.row = None
 
 
-def latest_issue(html):
+def archive_issues(html):
     archive = ArchiveRows()
     archive.feed(html)
     issues = []
@@ -59,7 +57,11 @@ def latest_issue(html):
         issues.append((published, urls[0]))
     if not issues:
         raise ValueError("No dated STEO PDF releases found in the EIA archive")
-    return max(issues)
+    return sorted(set(issues), reverse=True)
+
+
+def latest_issue(html):
+    return archive_issues(html)[0]
 
 
 def read_source(url, limit, opener):
@@ -75,18 +77,43 @@ def read_source(url, limit, opener):
 def fetch_latest(directory, *, opener=urlopen):
     html = read_source(ARCHIVE_URL, 4 * 1024 * 1024, opener).decode("utf-8")
     published, url = latest_issue(html)
+    metadata = issue_metadata(published, url)
+    content = read_pdf(url, opener)
+    destination = directory / metadata["filename"]
+    write_pdf(destination, content)
+    return {
+        **{key: value for key, value in metadata.items() if key != "filename"},
+        "sha256": hashlib.sha256(content).hexdigest(),
+        "path": str(destination),
+    }
+
+
+def issue_metadata(published, url):
+    slug = url.rsplit("/", 1)[1]
+    issue_year = published.year + ((int(slug[3:5]) - published.year + 50) % 100 - 50)
+    issue = f"{issue_year:04d}-{MONTHS.index(slug[:3]) + 1:02d}"
+    return {
+        "title": f"Short-Term Energy Outlook — {issue}",
+        "publisher": "U.S. Energy Information Administration",
+        "date": published.isoformat(),
+        "language": "en",
+        "url": url,
+        "filename": f"eia-steo-{issue}.pdf",
+    }
+
+
+def read_pdf(url, opener):
     content = read_source(url, 32 * 1024 * 1024, opener)
     if not content.startswith(b"%PDF-") or not content.rstrip().endswith(b"%%EOF"):
         raise ValueError("EIA did not return a complete PDF")
+    return content
 
-    directory.mkdir(parents=True, exist_ok=True)
-    slug = url.rsplit("/", 1)[1]
-    issue_year = published.year // 100 * 100 + int(slug[3:5])
-    issue = f"{issue_year:04d}-{MONTHS.index(slug[:3]) + 1:02d}"
-    destination = directory / f"eia-steo-{issue}.pdf"
+
+def write_pdf(destination, content):
+    destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with NamedTemporaryFile(dir=directory, delete=False) as output:
+        with NamedTemporaryFile(dir=destination.parent, delete=False) as output:
             temporary = Path(output.name)
             output.write(content)
         temporary.replace(destination)
@@ -94,15 +121,6 @@ def fetch_latest(directory, *, opener=urlopen):
         if temporary is not None:
             temporary.unlink(missing_ok=True)
 
-    return {
-        "title": f"Short-Term Energy Outlook — {issue}",
-        "publisher": "U.S. Energy Information Administration",
-        "date": published.isoformat(),
-        "language": "en",
-        "url": url,
-        "sha256": hashlib.sha256(content).hexdigest(),
-        "path": str(destination),
-    }
 
 
 def main():
