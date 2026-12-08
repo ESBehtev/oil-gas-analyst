@@ -12,7 +12,7 @@ on:
       - 'scripts/fetch_latest_report.py'
       - 'scripts/update_corpus.py'
   schedule:
-    - cron: '41 10 * * 1-5'
+    - cron: '41 10 * * *'
   workflow_dispatch:
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
           key: ${{ env.CORPUS_CACHE }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ env.CORPUS_CACHE }}-
-      - run: python -m scripts.update_corpus
+      - run: python -m scripts.update_corpus --require-complete
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && hashFiles('data/index/steo/shards/*.jsonl') != '' }}
         with:
@@ -51,9 +51,9 @@ jobs:
             data/index/steo/shards
           key: ${{ env.CORPUS_CACHE }}-${{ hashFiles('data/index/steo/shards/*.jsonl') }}
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && hashFiles('data/index/steo/steo.jsonl') != '' }}
+        if: ${{ success() && hashFiles('data/index/steo/steo.jsonl') != '' }}
         with:
           name: eia-steo-corpus
           path: data/index/steo/steo.jsonl
-          retention-days: 7
+          retention-days: 30
           if-no-files-found: error

@@ -1,12 +1,16 @@
 """Build the EIA STEO dataset from dated archive issues and page-level excerpts."""
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 from datetime import date
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
 import shutil
 import sys
 from tempfile import NamedTemporaryFile
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 from pypdf.errors import PyPdfError
@@ -66,21 +70,50 @@ def update_issue(metadata, reports, output, pinned, opener):
     return shard
 
 
-def update_corpus(issues, reports, output, pinned, *, opener=urlopen):
-    output.mkdir(parents=True, exist_ok=True)
+def process_issue(issue, *, reports, output, pinned, opener):
+    published, url = issue
+    metadata = issue_metadata(published, url)
+    try:
+        for attempt in range(3):
+            try:
+                return update_issue(metadata, reports, output, pinned, opener), None
+            except (URLError, TimeoutError) as error:
+                if isinstance(error, HTTPError) and error.code not in {408, 429, 500, 502, 503, 504}:
+                    raise
+                if attempt == 2:
+                    raise
+                sleep(2 ** attempt)
+    except (OSError, ValueError, PyPdfError) as error:
+        return None, {"url": url, "error": str(error)}
+
+
+def collect_results(results, *, progress):
     shards = []
     failures = []
-    seen = set()
+    for index, (shard, error) in enumerate(results, start=1):
+        if error:
+            failures.append(error)
+            if progress:
+                print(f"{error['url']}: {error['error']}", file=sys.stderr, flush=True)
+        else:
+            shards.append(shard)
+        if progress and index % 20 == 0:
+            print(f"STEO: checked {index}, extracted {len(shards)}", file=sys.stderr, flush=True)
+    return shards, failures
+
+
+def update_corpus(issues, reports, output, pinned, *, opener=urlopen, workers=1, progress=False, publish_partial=True):
+    output.mkdir(parents=True, exist_ok=True)
+    by_url = {}
     for published, url in issues:
-        if url in seen:
-            continue
-        seen.add(url)
-        metadata = issue_metadata(published, url)
-        try:
-            shards.append(update_issue(metadata, reports, output, pinned, opener))
-        except (OSError, ValueError, PyPdfError) as error:
-            failures.append({"url": url, "error": str(error)})
-    if shards:
+        by_url.setdefault(url, (published, url))
+    process = partial(process_issue, reports=reports, output=output, pinned=pinned, opener=opener)
+    if workers == 1:
+        shards, failures = collect_results(map(process, by_url.values()), progress=progress)
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            shards, failures = collect_results(pool.map(process, by_url.values()), progress=progress)
+    if shards and (publish_partial or not failures):
         with NamedTemporaryFile(dir=output, delete=False) as temp:
             temp_path = Path(temp.name)
             try:
@@ -98,6 +131,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--since", type=date.fromisoformat, help="Earliest release date (YYYY-MM-DD)")
     parser.add_argument("--archive-html", type=Path, help="Local copy of the EIA archive page")
+    parser.add_argument("--workers", type=int, choices=range(1, 5), default=4,
+                        help="Parallel archive workers (default: 4)")
+    parser.add_argument("--require-complete", action="store_true",
+                        help="Keep the last dataset if any issue fails")
     args = parser.parse_args()
     pinned = json.loads((ROOT / "data/report_sources.json").read_text(encoding="utf-8"))
     try:
@@ -110,6 +147,7 @@ def main():
             raise ValueError("No matching STEO issues in the requested date range")
         result = update_corpus(
             issues, ROOT / "data/reports", ROOT / "data/index/steo", {pinned["url"]: pinned["sha256"]},
+            workers=args.workers, progress=True, publish_partial=not args.require_complete,
         )
     except (OSError, ValueError) as error:
         raise SystemExit(f"STEO corpus update failed: {error}") from None

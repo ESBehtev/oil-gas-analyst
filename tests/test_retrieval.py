@@ -1,11 +1,12 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import NAMESPACE_URL, uuid5
 import unittest
 from unittest.mock import Mock, call
 
 from analyst.retrieval import ReportSearch, ranked_evidence, report_answer
-from scripts.index_reports import index_reports
+from scripts.index_reports import COLLECTION_PREFIX, index_reports
 
 
 CHUNK = {
@@ -46,7 +47,7 @@ class RetrievalTests(unittest.TestCase):
         client = Mock()
         embedder = Mock(size=2)
         embedder.encode.return_value = [[0.6, 0.8]]
-        client.request.side_effect = [{"aliases": []}, {}, True, {"count": 0}]
+        client.request.side_effect = [{"aliases": []}, None, True, True, {"count": 0}]
         with TemporaryDirectory() as folder:
             dataset = Path(folder) / "steo.jsonl"
             dataset.write_text(json.dumps(CHUNK))
@@ -75,3 +76,19 @@ class RetrievalTests(unittest.TestCase):
                                  [note, table], 5)
         self.assertEqual(result.items[0].locator, CHUNK["locator"])
         self.assertEqual(result.items[1].locator, note["locator"])
+
+    def test_existing_vector_is_reused_on_corpus_refresh(self):
+        client = Mock()
+        embedder = Mock(size=2)
+        point_id = str(uuid5(NAMESPACE_URL, CHUNK["id"]))
+        client.request.side_effect = [
+            {"aliases": [{"alias_name": "steo", "collection_name": COLLECTION_PREFIX + "previous"}]},
+            None, True, [{"id": point_id, "vector": [0.6, 0.8]}], True, {"count": 1}, True,
+        ]
+        with TemporaryDirectory() as folder:
+            dataset = Path(folder) / "steo.jsonl"
+            dataset.write_text(json.dumps(CHUNK))
+            index_reports(dataset, client, lambda: embedder)
+        embedder.encode.assert_not_called()
+        points = client.request.call_args_list[4].args[2]["points"]
+        self.assertEqual(points[0]["vector"], [0.6, 0.8])
