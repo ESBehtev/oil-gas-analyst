@@ -16,7 +16,9 @@ services:
       - qdrant_storage:/qdrant/storage
 
   corpus-sync:
-    build: .
+    build:
+      context: .
+      target: corpus-sync
     profiles: [corpus-sync]
     restart: unless-stopped
     depends_on:
