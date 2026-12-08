@@ -1,0 +1,22 @@
+name: Checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Check CLI output
+        run: |
+          python -m analyst > /tmp/analyst-demo.jsonl
+          python -c 'import json; from pathlib import Path; rows = [json.loads(line) for line in Path("/tmp/analyst-demo.jsonl").read_text().splitlines()]; assert len(rows) == 5; assert all(row["mode"] == "synthetic" for row in rows)'
+      - name: Validate Compose
+        run: docker compose config -q
