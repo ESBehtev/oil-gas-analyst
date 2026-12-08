@@ -3,5 +3,6 @@
 .env*
 .venv
 **/__pycache__
-data
+data/*
+!data/brent_monthly.csv
 **/AGENTS.md

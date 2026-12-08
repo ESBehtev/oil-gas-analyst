@@ -17,6 +17,69 @@ PRICE_TOPIC = re.compile(r"цен|котиров|стоимост|доллар|�
 PRICE_TABLE = re.compile(r"^\s*\(dollars per barrel\)\s*\$\s*\d+", re.IGNORECASE)
 PRICE_VALUE = re.compile(r"\$\s*\d+(?:\.\d+)?\s*(?:/b(?:bl)?\b|per barrel\b)", re.IGNORECASE)
 SOURCE_NOTE = re.compile(r"\b(?:are from|as reported by|via EIA|source:)\b", re.IGNORECASE)
+ISSUE_TOPICS = (
+    (
+        re.compile(r"\b(?:спг|lng)\b|сжиж\w*\s+природн\w*\s+газ", re.I),
+        re.compile(r"\b(?:lng|liquefied natural gas)\b", re.I),
+        (
+            (re.compile(r"экспорт|\bexports?\b", re.I), re.compile(r"\bexports?\b", re.I)),
+            (re.compile(r"терминал|мощност|\bfacilit|\bterminal", re.I),
+             re.compile(r"\b(?:facilit(?:y|ies)|terminals?|capacity)\b", re.I)),
+        ),
+    ),
+    (
+        re.compile(r"\bвиэ\b|возобновляем\w*|\brenewables?\b", re.I),
+        re.compile(r"\brenewables?\b", re.I),
+        (
+            (re.compile(r"дол[яиюе]|процент|\bshare", re.I), re.compile(r"\bshares?\b|%", re.I)),
+            (re.compile(r"выработк|электроэнерг|\bgeneration\b", re.I),
+             re.compile(r"\belectricity generation\b|\bpower generation\b", re.I)),
+        ),
+    ),
+)
+MONTH_STEMS = (
+    "январ", "феврал", "март", "апрел", "ма", "июн",
+    "июл", "август", "сентябр", "октябр", "ноябр", "декабр",
+)
+MONTH_ENDINGS = ("[ьяе]", "[ьяе]", "[ае]?", "[ьяе]", "[йяе]", "[ьяе]",
+                 "[ьяе]", "[ае]?", "[ьяе]", "[ьяе]", "[ьяе]", "[ьяе]")
+MONTH_NAME = "|".join(stem + ending for stem, ending in zip(MONTH_STEMS, MONTH_ENDINGS))
+MONTH_ADJECTIVE = "|".join(
+    "май" if stem == "ма" else stem + "ов" if stem in ("март", "август") else stem
+    for stem in MONTH_STEMS
+)
+ISSUE_MONTH = re.compile(
+    rf"\b(?:(?:выпуск\w*|отч[её]т\w*)\s+(?:за|от)\s+"
+    rf"|(?:опубликовал\w*|опубликован\w*|вышел|вышла|вышло)\s+в\s+)"
+    rf"(?P<month>{MONTH_NAME})\s+(?P<year>[1-9]\d{{3}})\b"
+    rf"|\b(?P<adjective>{MONTH_ADJECTIVE})(?:ь?ск)(?:ий|ом|ого|ому|им)\s+"
+    rf"(?:выпуск\w*|отч[её]т\w*)\s+(?P<issue_year>[1-9]\d{{3}})\b",
+    re.IGNORECASE,
+)
+
+
+def issue_date_range(question):
+    """Return date bounds when the question specifies exactly one publication month."""
+    issues = set()
+    for match in ISSUE_MONTH.finditer(question):
+        name = (match["month"] or match["adjective"]).lower()
+        year = int(match["year"] or match["issue_year"])
+        month = next(i for i, stem in enumerate(MONTH_STEMS, 1) if name.startswith(stem))
+        issues.add((year, month))
+    if len(issues) != 1:
+        return None
+    year, month = issues.pop()
+    next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
+    if next_year > 9999:
+        return None
+    return f"{year:04d}-{month:02d}-01", f"{next_year:04d}-{next_month:02d}-01"
+
+
+def issue_records(records, bounds):
+    if bounds is None:
+        return records
+    start, end = bounds
+    return [record for record in records if start <= record["date"] < end]
 
 
 def load_records(path):
@@ -40,7 +103,7 @@ def price_evidence(question, text):
     return 0
 
 
-def ranked_evidence(question, hits, records, top_k):
+def ranked_evidence(question, hits, records, top_k, *, dated_issue=False):
     candidates = {hit["payload"]["id"]: (hit["score"], hit["payload"]) for hit in hits}
     price_candidates = {}
     if BENCHMARK.search(question) and PRICE_TOPIC.search(question):
@@ -49,9 +112,25 @@ def ranked_evidence(question, hits, records, top_k):
             if strength:
                 price_candidates[record["id"]] = strength
                 candidates.setdefault(record["id"], (0.0, record))
+    topic_scores = {}
+    if dated_issue:
+        for question_topic, report_topic, qualifiers in ISSUE_TOPICS:
+            if not question_topic.search(question):
+                continue
+            expected = [report_term for question_term, report_term in qualifiers
+                        if question_term.search(question)]
+            # A broad topic alone is insufficient to promote a page.
+            if not expected:
+                continue
+            for record in records:
+                content = record["text"]
+                if report_topic.search(content) and all(term.search(content) for term in expected):
+                    topic_scores[record["id"]] = len(expected)
+                    candidates.setdefault(record["id"], (0.0, record))
     ranked = sorted(
         candidates.values(),
-        key=lambda item: (price_candidates.get(item[1]["id"], 0), item[0], item[1]["date"]),
+        key=lambda item: (price_candidates.get(item[1]["id"], 0),
+                          topic_scores.get(item[1]["id"], 0), item[0], item[1]["date"]),
         reverse=True,
     )
     items = []
@@ -112,14 +191,19 @@ class ReportSearch:
         self.records = records
 
     def search(self, question):
+        bounds = issue_date_range(question)
+        query = {"query": self.embedder.encode([question], "query")[0],
+                 "limit": max(20, self.top_k), "with_payload": True,
+                 "score_threshold": self.score_threshold}
+        if bounds:
+            start, end = bounds
+            query["filter"] = {"must": [{"key": "date", "range": {"gte": start, "lt": end}}]}
         result = self.client.request(
-            "POST", f"/collections/{self.alias}/points/query",
-            {"query": self.embedder.encode([question], "query")[0], "limit": max(20, self.top_k),
-             "with_payload": True, "score_threshold": self.score_threshold},
-            missing_ok=True,
+            "POST", f"/collections/{self.alias}/points/query", query, missing_ok=True,
         )
         hits = (result or {}).get("points", [])
-        return ranked_evidence(question, hits, self.records, self.top_k)
+        return ranked_evidence(question, hits, issue_records(self.records, bounds), self.top_k,
+                               dated_issue=bounds is not None)
 
 
 class LocalReportSearch:
@@ -132,17 +216,19 @@ class LocalReportSearch:
     def search(self, question):
         import numpy as np
 
-        if not self.records:
+        bounds = issue_date_range(question)
+        records = issue_records(self.records, bounds)
+        if not records:
             return Retrieval((), False)
         vector = self.embedder.encode([question], "query")[0]
-        matrix = self.embedder.encode([record["text"] for record in self.records], "passage")
+        matrix = self.embedder.encode([record["text"] for record in records], "passage")
         scores = np.asarray(matrix) @ np.asarray(vector)
         hits = [
-            {"score": float(scores[index]), "payload": self.records[index]}
+            {"score": float(scores[index]), "payload": records[index]}
             for index in np.argsort(-scores)[:max(20, self.top_k)]
             if scores[index] >= self.score_threshold
         ]
-        return ranked_evidence(question, hits, self.records, self.top_k)
+        return ranked_evidence(question, hits, records, self.top_k, dated_issue=bounds is not None)
 
 
 def report_answer(question, reports):
