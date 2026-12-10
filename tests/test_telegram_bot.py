@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from telegram import Update
 
@@ -38,8 +38,8 @@ class TelegramBotTests(unittest.TestCase):
         self.assertIsNone(answer)
         self.assertEqual(resolve_followup("Цена газа сегодня", context)[0], "Цена газа сегодня")
         self.assertEqual(resolve_followup("Сколько стоит WTI сегодня?", context)[0], "Сколько стоит WTI сегодня?")
-        context["time"] = 0
-        self.assertEqual(resolve_followup("цены сегодня", context)[0], "цены сегодня")
+        with patch("analyst.telegram_bot.monotonic", return_value=context["time"] + 1801):
+            self.assertEqual(resolve_followup("цены сегодня", context)[0], "цены сегодня")
 
     def test_long_responses_keep_numbered_source_links(self):
         evidence = Evidence("report", "STEO", "2024-01-09", "https://example.com/jan.pdf#page=3", "Excerpt.")
