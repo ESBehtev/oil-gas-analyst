@@ -55,7 +55,11 @@ class WebTests(unittest.TestCase):
             {**row, "url": "https://www.iea.org/article", "published_date": "2026-09-10"},
             {**row, "url": "https://www.reuters.com/article", "published_date": "2026-12-12"},
             {**row, "url": "https://www.eia.gov/article"},
+            {**row, "url": "https://www.iea.org/report", "published_date": "Fri, 04 Dec 2026 09:00:00 GMT"},
         ]}
         result = tavily_search("test-key", "oil markets", date(2026, 12, 10))
         self.assertTrue(result.sufficient)
-        self.assertEqual([item.locator for item in result.items], ["https://www.eia.gov/article"])
+        self.assertEqual([item.locator for item in result.items], ["https://www.eia.gov/article", "https://www.iea.org/report"])
+        self.assertEqual(result.items[1].date, "2026-12-04")
+        self.assertEqual(post.call_args.kwargs["json"]["search_depth"], "basic")
+        self.assertFalse(post.call_args.kwargs["json"]["auto_parameters"])

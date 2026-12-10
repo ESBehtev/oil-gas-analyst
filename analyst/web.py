@@ -117,6 +117,7 @@ def tavily_search(key, question, today):
             "https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"},
             json={"query": question[:400], "topic": "news", "search_depth": "basic",
                   "max_results": 6, "time_range": "month", "include_published_date": True,
+                  "auto_parameters": False,
                   "include_domains": SEARCH_DOMAINS}, timeout=8,
         )
         response.raise_for_status()
@@ -136,7 +137,10 @@ def tavily_search(key, question, today):
         try:
             day = datetime.fromisoformat(result.get("published_date") or "").date()
         except ValueError:
-            continue
+            try:
+                day = parsedate_to_datetime(result.get("published_date") or "").date()
+            except (TypeError, ValueError, OverflowError):
+                continue
         if not 0 <= (today - day).days <= NEWS_MAX_AGE_DAYS:
             continue
         title = (result.get("title") or "").strip()
