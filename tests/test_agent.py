@@ -51,6 +51,25 @@ class AgentTests(unittest.TestCase):
         self.assertFalse(result.evidence)
         self.assertIn("не подтвердил", result.message)
 
+    def test_mixed_question_searches_reports_then_web(self):
+        web = Mock()
+        item = Evidence("web", "News", "2026-12-10", "https://eia.gov/news", "Oil news")
+        web.search.return_value = Retrieval((item,), True)
+        result = run_agent("Сравни отчёт OPEC и актуальные новости", build_agent(self.reports, web=web))
+        self.assertEqual(result.steps, ("reports", "web"))
+        self.assertEqual(result.evidence, (self.item, item))
+
+    def test_unspecified_current_price_does_not_return_archival_reports(self):
+        web = Mock()
+        web.search.return_value = Retrieval((), False)
+        model = Mock()
+        planner, writer = Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer]
+        planner.invoke.return_value = Route(intent="fresh")
+        result = run_agent("Поищи в интернете цены на сегодня", build_agent(self.reports, model, web))
+        self.assertEqual(result.steps, ("web",))
+        self.assertFalse(result.evidence)
+
     def test_provider_route_and_synthesis_use_returned_source_id(self):
         model = Mock()
         planner, writer = Mock(), Mock()

@@ -289,6 +289,10 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
             or not re.search(r"[12]\d{3}|отч[её]т|выпуск|вчера|в прошлом", question, re.I)
         ) and not issue_date_range(question):
             return {"route": Route(intent="fresh")}
+        mixed = bool(re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I) and
+                     re.search(r"новост|интернет|веб|актуальн|сегодня|сейчас|web|latest", question, re.I))
+        if mixed:
+            return {"route": Route(intent="research")}
         if planner is None:
             return {"route": fallback}
         try:
@@ -328,6 +332,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     def search_web(state):
         steps = (*state.get("steps", ()), "web")
         current = state.get("retrieval", Retrieval((), False))
+        if not current.sufficient:
+            current = Retrieval((), False)
         try:
             result = web.search(state["question"])
         except (OSError, RuntimeError, ValueError) as error:
@@ -434,9 +440,11 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     def after_reports(state):
         if state["route"].intent != "research":
             return "respond"
-        if reviewer is not None:
-            return "respond"
-        if web is not None and not state.get("retrieval", Retrieval((), False)).sufficient:
+        question = state["question"]
+        mixed = bool(re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I) and
+                     re.search(r"новост|интернет|веб|актуальн|сегодня|сейчас|web|latest", question, re.I))
+        if web is not None and (mixed or (not issue_date_range(question) and
+                                not state.get("retrieval", Retrieval((), False)).sufficient)):
             return "web"
         return "respond"
 
@@ -447,7 +455,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
         graph.add_conditional_edges(
             "web",
             lambda state: "reports" if state["route"].intent == "fresh" and
-            state.get("web_status") and not oil_price_question(state["question"]) else "respond",
+            state.get("web_status") and not oil_price_question(state["question"]) and
+            not re.search(r"цен|котиров|price|quote", state["question"], re.I) else "respond",
             {"reports": "reports", "respond": "respond"},
         )
     graph.add_conditional_edges("reports", after_reports, destinations)
