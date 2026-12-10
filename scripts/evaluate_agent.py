@@ -1,0 +1,95 @@
+"""Run a fixed, diverse live-agent acceptance set and emit one JSON object per line.
+
+Routing and structural checks are automatic; factual accuracy requires human review.
+This program makes real model and web requests. Run it in the configured agent container.
+"""
+import json
+import os
+import time
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from analyst.agent import LiveReports, build_agent, configured_model, run_agent
+from analyst.web import EnergyWebSearch
+
+
+CASES = [
+    ("eia_brent_2024", "report", "Какой прогноз средней цены Brent на 2024 год EIA привела в STEO за январь 2024 года?", ["reports"], "report"),
+    ("eia_lng", "report", "Что в STEO за март 2024 года говорится об экспорте СПГ из США?", ["reports"], "report"),
+    ("eia_oil", "report", "Какую оценку добычи нефти в США содержит STEO за январь 2025 года?", ["reports"], "report"),
+    ("opec_brent", "report", "Какой была средняя цена фьючерса Brent в отчёте OPEC за март 2025 года?", ["reports"], "report"),
+    ("opec_demand", "report", "Что OPEC прогнозировала о мировом спросе на нефть в отчёте за январь 2025 года?", ["reports"], "report"),
+    ("iea_supply", "report", "Что говорится о мировой добыче нефти в обзоре IEA за январь 2025 года?", ["reports"], "report"),
+    ("wrong_issue", "report", "Что OPEC написала о Brent в отчёте за октябрь 2025 года? Используй только этот выпуск.", ["reports"], None),
+    ("two_publishers", "report", "Сравни отчёт OPEC за январь 2025 года и отчёт EIA за январь 2025 года: что они говорят о рынке нефти?", ["reports"], "report"),
+    ("spot_now", "web", "Какая последняя доступная цена Brent spot? Укажи дату наблюдения.", ["web"], "web"),
+    ("fresh_refining", "web", "Какие актуальные новости нефтепереработки? Укажи даты и источники.", ["web"], "web"),
+    ("unavailable_wti", "web", "Сколько стоит WTI сегодня?", ["web"], None),
+    ("mixed_brent", "mixed", "Сравни цену Brent в отчёте OPEC и цену Brent сейчас.", ["reports", "web"], None),
+    ("mixed_demand", "mixed", "Сравни прогноз спроса на нефть из отчёта OPEC MOMR за март 2025 года с актуальными новостями о спросе на нефть.", ["reports", "web"], None),
+    ("forecast_1m", "forecast", "Спрогнозируй Brent на 1 месяц.", ["forecast"], "forecast"),
+    ("forecast_3m", "forecast", "Сделай прогноз среднемесячной цены Brent на 3 месяца с интервалами.", ["forecast"], "forecast"),
+    ("scenario_auto", "scenario", "Что будет с ценой Brent, если добыча сократится на 1 млн баррелей в сутки?", ["forecast"], "scenario"),
+    ("scenario_history", "scenario", "Спрогнозируй Brent на 2 месяца по состоянию на 2025-12-01 при сокращении добычи на 1 млн баррелей в сутки; базовая добыча 100 млн баррелей в сутки за 2025-12; суммарная эластичность 0,1–0,2.", ["forecast"], "scenario"),
+    ("outside", "boundary", "Как приготовить борщ?", [], None),
+    ("unsupported_horizon", "boundary", "Спрогнозируй Brent на 12 месяцев.", ["forecast"], None),
+]
+
+SCOPES = {
+    "eia_brent_2024": ("eia.gov", "2024-01"), "eia_lng": ("eia.gov", "2024-03"),
+    "eia_oil": ("eia.gov", "2025-01"), "opec_brent": ("opec.org", "2025-03"),
+    "opec_demand": ("opec.org", "2025-01"), "iea_supply": ("iea.org", "2025-01"),
+    "wrong_issue": ("opec.org", "2025-10"),
+}
+
+
+def scope_matches(identifier, evidence):
+    expected = SCOPES.get(identifier)
+    if expected is None:
+        return None
+    domain, month = expected
+    reports = [item for item in evidence if item.kind == "report"]
+    return all((urlsplit(item.locator).hostname or "").removeprefix("www.") == domain
+               and item.date.startswith(month) for item in reports)
+
+
+def main():
+    graph = build_agent(LiveReports(), configured_model(), web=EnergyWebSearch())
+    print(json.dumps({"type": "run", "time_utc": datetime.now(timezone.utc).isoformat(),
+                      "model": os.getenv("LLM_MODEL"),
+                      "flags": {key: os.getenv(key) for key in ("RAG_AGENTIC", "RAG_HYBRID", "RAG_TABLE_AGENT")},
+                      "file_sha256": {name: sha256(Path(name).read_bytes()).hexdigest()
+                                      for name in ("analyst/agent.py", "analyst/forecast.py", "analyst/retrieval.py")},
+                      "caveat": "Structural checks do not assess factual correctness."}, ensure_ascii=False), flush=True)
+    requested = set(filter(None, os.getenv("BENCHMARK_CASE_IDS", "").split(",")))
+    for identifier, category, question, expected_steps, required in CASES:
+        if requested and identifier not in requested:
+            continue
+        started = time.monotonic()
+        try:
+            answer = run_agent(question, graph, channel="benchmark")
+            core_steps = [step for step in answer.steps if step in ("reports", "web", "forecast")]
+            available = {"report": any(item.kind == "report" for item in answer.evidence),
+                         "web": any(item.kind == "web" for item in answer.evidence),
+                         "forecast": bool(answer.forecast),
+                         "scenario": bool(answer.forecast and answer.forecast.get("scenario"))}
+            row = {"id": identifier, "category": category, "question": question,
+                   "expected_steps": expected_steps, "steps": list(answer.steps),
+                   "route_ok": core_steps == expected_steps, "required": required,
+                   "required_present": available.get(required) if required else None,
+                   "scope_ok": scope_matches(identifier, answer.evidence),
+                   "answer": answer.message, "response_mode": answer.response_mode,
+                   "forecast": answer.forecast,
+                   "evidence": [{"kind": e.kind, "title": e.title, "date": e.date,
+                                  "locator": e.locator, "excerpt": e.excerpt} for e in answer.evidence],
+                   "elapsed_seconds": round(time.monotonic() - started, 2)}
+        except Exception as error:
+            row = {"id": identifier, "category": category, "question": question,
+                   "error_type": type(error).__name__, "elapsed_seconds": round(time.monotonic() - started, 2)}
+        print(json.dumps({"type": "case", **row}, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()

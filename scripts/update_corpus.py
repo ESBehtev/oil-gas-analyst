@@ -105,16 +105,16 @@ def collect_results(results, *, progress):
     return shards, failures
 
 
-def update_iea(output, opener):
-    html = read_source(IEA_URL, 4 * 1024 * 1024, opener).decode()
+def update_iea(output, opener, *, url=IEA_URL, title=IEA_TITLE):
+    html = read_source(url, 4 * 1024 * 1024, opener).decode()
     published, items = iea_highlights(html)
     if not items:
         raise ValueError("No searchable IEA highlights")
     checksum = hashlib.sha256(json.dumps([published, items], ensure_ascii=False).encode()).hexdigest()
     records = [
-        {"id": f"iea-highlights:{checksum}:{index}", "title": IEA_TITLE,
+        {"id": f"iea-highlights:{checksum}:{index}", "title": title,
          "publisher": "International Energy Agency", "date": published, "language": "en",
-         "url": IEA_URL, "locator": IEA_URL, "sha256": checksum, "text": item}
+         "url": url, "locator": url, "sha256": checksum, "text": item}
         for index, item in enumerate(items)
     ]
     shard = output / f"iea-highlights-{checksum}.jsonl"
@@ -149,6 +149,14 @@ def update_corpus(issues, reports, output, pinned, *, opener=urlopen, workers=1,
             shards.append(update_iea(output, opener))
         except (OSError, ValueError) as error:
             failures.append({"url": IEA_URL, "error": str(error)})
+    extra = output / "extra-sources"
+    if extra.exists():
+        if include_opec:
+            shards.extend(sorted(extra.glob("opec-*.jsonl")))
+        if include_iea:
+            shards.extend(sorted(extra.glob("iea-*.jsonl")))
+    # Multiple manifests can reference identical content; publish each shard only once.
+    shards = list(dict.fromkeys(shards))
     if shards and (publish_partial or not failures):
         with NamedTemporaryFile(dir=output, delete=False) as temp:
             temp_path = Path(temp.name)

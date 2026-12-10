@@ -5,7 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 import unittest
 from unittest.mock import Mock, call
 
-from analyst.retrieval import LocalReportSearch, ReportSearch, issue_date_range, ranked_evidence, report_answer, price_evidence
+from analyst.retrieval import LocalReportSearch, ReportSearch, issue_date_range, ranked_evidence, report_answer, price_evidence, requested_publisher
 from scripts.index_reports import COLLECTION_PREFIX, index_reports
 
 
@@ -19,6 +19,40 @@ CHUNK = {
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_publisher_and_issue_survive_natural_word_order(self):
+        opec = "Что OPEC написала о Brent в отчёте за октябрь 2025 года?"
+        iea = "Что говорится о мировой добыче нефти в обзоре IEA за январь 2025 года?"
+        self.assertEqual(requested_publisher(opec), "Organization of the Petroleum Exporting Countries")
+        self.assertEqual(issue_date_range(opec), ("2025-10-01", "2025-11-01"))
+        self.assertEqual(requested_publisher(iea), "International Energy Agency")
+        self.assertEqual(issue_date_range(iea), ("2025-01-01", "2025-02-01"))
+        self.assertIsNone(requested_publisher("Сравни отчёты IEA и OPEC"))
+
+    def test_world_supply_question_promotes_matching_highlight(self):
+        demand = {**CHUNK, "id": "demand", "locator": "https://www.iea.org/demand",
+                  "text": "Global oil demand rose in 2024."}
+        supply = {**CHUNK, "id": "supply", "locator": "https://www.iea.org/supply",
+                  "text": "World oil supply was 103.5 million barrels per day."}
+        hits = [{"score": 0.9, "payload": demand}]
+        result = ranked_evidence("Что говорится о мировой добыче нефти в обзоре IEA за январь 2025 года?",
+                                 hits, [demand, supply], 2, dated_issue=True)
+        self.assertEqual(result.items[0].locator, supply["locator"])
+
+    def test_multiple_publishers_remain_scoped_in_dense_and_bm25(self):
+        from analyst.hybrid import BM25
+        opec = {**CHUNK, "id": "opec", "publisher": "Organization of the Petroleum Exporting Countries", "text": "oil demand"}
+        eia = {**opec, "id": "eia", "publisher": "U.S. Energy Information Administration"}
+        iea = {**opec, "id": "iea", "publisher": "International Energy Agency"}
+        question = "Сравни отчёты OPEC и EIA о мировом спросе на нефть"
+        self.assertEqual({r["id"] for r in BM25([opec, eia, iea]).search(question + " oil demand", None, 10)}, {"opec", "eia"})
+        client = Mock()
+        client.request.return_value = {"points": []}
+        embedder = Mock()
+        embedder.encode.return_value = [[0.1]]
+        ReportSearch(client, embedder).dense_hits(question, None, 10)
+        query = client.request.call_args.args[2]
+        self.assertEqual(set(query["filter"]["must"][0]["match"]["any"]), {opec["publisher"], eia["publisher"]})
+
     def test_opec_front_month_average_is_price_evidence(self):
         text = "The ICE Brent front-month contract declined by $3.40, or 4.3%, m-o-m, to average $74.95/b"
         self.assertEqual(price_evidence("Цена Brent в отчёте OPEC", text), 1)
