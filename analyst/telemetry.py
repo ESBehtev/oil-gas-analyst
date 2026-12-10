@@ -57,6 +57,8 @@ def graph_step(name):
                     metadata["intent"] = route.intent
                 if retrieval is not None:
                     metadata.update(sources=len(retrieval.items), sufficient=retrieval.sufficient)
+                if name == "web-search":
+                    metadata["web_status"] = "insufficient" if result.get("web_status") else "sufficient"
                 if result.get("forecast"):
                     metadata["forecast_method"] = result["forecast"]["method"]
                 if error_type:

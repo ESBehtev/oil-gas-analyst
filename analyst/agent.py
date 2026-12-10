@@ -363,7 +363,7 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                 message += " Ниже доступны архивные выдержки отраслевых отчётов."
             elif state.get("status"):
                 message += " " + state["status"]
-        elif state.get("table_fact"):
+        elif state.get("table_fact") and "web" not in steps:
             message = state["table_fact"].render()
         elif prediction:
             if state["route"].as_of is not None:
@@ -423,6 +423,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                     logger.warning("Model synthesis unavailable (%s)", type(error).__name__)
         else:
             message = state.get("status", "Подтверждённых данных недостаточно.")
+        if intent == "research" and "web" in steps and state.get("web_status"):
+            message += "\n\n" + state["web_status"]
         evidence = result.items
         if reviewer is not None and intent == "research" and not result.sufficient:
             evidence = ()

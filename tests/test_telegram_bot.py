@@ -5,7 +5,7 @@ from telegram import Update
 
 from analyst.agent import AgentAnswer
 from analyst.contracts import Evidence
-from analyst.telegram_bot import build_application, format_answer
+from analyst.telegram_bot import build_application, format_answer, next_context, resolve_followup
 
 
 class TelegramBotTests(unittest.TestCase):
@@ -24,6 +24,22 @@ class TelegramBotTests(unittest.TestCase):
         self.assertTrue(handler.check_update(message(42, "private")))
         self.assertFalse(handler.check_update(message(43, "private")))
         self.assertFalse(handler.check_update(message(42, "group")))
+
+    def test_followups_use_actual_forecast_and_explicit_new_subject(self):
+        forecast = {"benchmark": "Brent", "source": "https://example.com/series", "points": [
+            {"month": "2026-12-01", "method": "holt"},
+            {"month": "2027-01-01", "method": "arima_110"}]}
+        context = next_context("Спрогнозируй Brent", AgentAnswer("", (), forecast=forecast))
+        question, answer = resolve_followup("С помощью чего прогноз делал?", context)
+        self.assertIn("2026-12 — экспоненциальное сглаживание Holt", answer.message)
+        self.assertIn("2027-01 — ARIMA(1,1,0)", answer.message)
+        resolved, answer = resolve_followup("Поищи в интернете цены на сегодня", context)
+        self.assertTrue(resolved.endswith(" Brent"))
+        self.assertIsNone(answer)
+        self.assertEqual(resolve_followup("Цена газа сегодня", context)[0], "Цена газа сегодня")
+        self.assertEqual(resolve_followup("Сколько стоит WTI сегодня?", context)[0], "Сколько стоит WTI сегодня?")
+        context["time"] = 0
+        self.assertEqual(resolve_followup("цены сегодня", context)[0], "цены сегодня")
 
     def test_long_responses_keep_numbered_source_links(self):
         evidence = Evidence("report", "STEO", "2024-01-09", "https://example.com/jan.pdf#page=3", "Excerpt.")
