@@ -109,6 +109,10 @@ def price_evidence(question, text):
     if not benchmark or not PRICE_TOPIC.search(question):
         return 0
     name = re.escape(benchmark[0])
+    # OPEC quotes futures explicitly; retain the contract so it cannot be confused with spot.
+    futures = rf"\b{name}\b\s+front[- ]month\s+contract\b[^\n]{{0,150}}?\baverage\s*\$\s*\d"
+    if re.search(futures, text, re.IGNORECASE):
+        return 1
     pattern = rf"\b{name}\b(?:\s+(?:crude|oil|spot)){{0,3}}\s+prices?\b"
     for mention in re.finditer(pattern, text, re.IGNORECASE):
         tail = text[mention.end():mention.end() + 140]

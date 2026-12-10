@@ -2,8 +2,9 @@ from datetime import date
 import unittest
 from unittest.mock import Mock, call, patch
 
-from analyst.agent import EvidenceReview, MAX_SOURCE_CHARS, Route, StaleForecastData, Synthesis, build_agent, calculate_brent, run_agent
+from analyst.agent import EvidenceReview, MAX_SOURCE_CHARS, Route, StaleForecastData, Synthesis, build_agent, calculate_brent, offline_route, run_agent, scenario_inputs
 from analyst.contracts import Evidence, Retrieval
+from analyst.forecast import supply_scenario
 from analyst.retrieval import LiveReports
 
 
@@ -59,6 +60,58 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result.steps, ("reports", "web"))
         self.assertEqual(result.evidence, (self.item, item))
 
+    def test_mixed_current_price_keeps_report_search(self):
+        web = Mock()
+        web.search.return_value = Retrieval((), False)
+        result = run_agent("Сравни цену Brent в отчёте OPEC и цену Brent сейчас",
+                           build_agent(self.reports, web=web))
+        self.assertEqual(result.steps, ("reports", "web"))
+        web.search.assert_called_once_with("цену Brent сейчас")
+
+    def test_scenario_parses_decimals_and_rejects_repeated_assumptions(self):
+        question = ("сокращение добычи на 1 млн баррелей в сутки; базовая добыча "
+                    "100 млн баррелей в сутки за 2025-12; суммарная эластичность 0,15–0,25")
+        self.assertEqual(scenario_inputs(question), (1.0, 100.0, "2025-12", 0.15, 0.25))
+        self.assertIsNone(scenario_inputs(question + "; суммарная эластичность 0,1–0,2"))
+        self.assertIsNone(scenario_inputs(question.replace("в сутки;", "в сутки и на 20 млн баррелей в сутки;", 1)))
+
+    def test_production_cut_is_marked_as_scenario(self):
+        route = offline_route("Спрогнозируй Brent при сокращении добычи на 2 млн баррелей в сутки")
+        self.assertTrue(route.scenario)
+
+    def test_supply_scenario_returns_separate_assumption_range(self):
+        question = ("Спрогнозируй Brent на 2 месяца по состоянию на 2025-12-01 при "
+                    "сокращении добычи на 1 млн баррелей в сутки; базовая добыча "
+                    "100 млн баррелей в сутки за 2025-12; суммарная эластичность 0,1–0,2")
+        result = run_agent(question, build_agent(self.reports))
+        scenario = result.forecast["scenario"]
+        base = result.forecast["points"][0]["value"]
+        self.assertEqual(scenario["points"][0]["low"], round(base * 1.05, 2))
+        self.assertEqual(scenario["points"][0]["high"], round(base * 1.10, 2))
+        self.assertIn("не вероятность", result.message)
+        self.assertEqual(len(scenario["points"]), 2)
+
+    def test_supply_scenario_rejects_missing_or_mismatched_assumptions(self):
+        graph = build_agent(self.reports)
+        missing = run_agent("Спрогнозируй Brent при сокращении добычи на 1 млн баррелей в сутки", graph)
+        self.assertIsNone(missing.forecast)
+        self.assertIn("укажите", missing.message)
+        wrong_period = run_agent("Спрогнозируй Brent на 1 месяц по состоянию на 2025-12-01 при "
+                                 "сокращении добычи на 1 млн баррелей в сутки; базовая добыча "
+                                 "100 млн баррелей в сутки за 2025-11; суммарная эластичность 0,1–0,2", graph)
+        self.assertIsNone(wrong_period.forecast)
+        self.assertIn("совпадать", wrong_period.message)
+
+    def test_supply_scenario_rejects_invalid_and_large_shocks(self):
+        points = [{"month": "2026-01-01", "value": 80}]
+        for args in ((0, 100, 0.1, 0.2), (11, 100, 0.1, 0.2),
+                     (1, 100, 0, 0.2), (1, 100, 0.2, 0.1)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                supply_scenario(points, *args)
+        for value in (None, float("nan"), float("inf"), -1):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                supply_scenario([{"month": "2026-01-01", "value": value}], 1, 100, 0.1, 0.2)
+
     def test_unspecified_current_price_does_not_return_archival_reports(self):
         web = Mock()
         web.search.return_value = Retrieval((), False)
@@ -100,6 +153,7 @@ class AgentTests(unittest.TestCase):
             answer = run_agent("PRIVATE_QUESTION", build_agent(self.reports, model))
         payload = writer.invoke.call_args.args[0][-1][1]
         self.assertNotIn(long_text, payload)
+        self.assertIn('"current_date_utc"', payload)
         self.assertEqual(answer.evidence[0].excerpt, long_text)
         self.assertIn("request_id=", logs.output[0])
         self.assertNotIn("PRIVATE_", logs.output[0])

@@ -5,7 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 import unittest
 from unittest.mock import Mock, call
 
-from analyst.retrieval import LocalReportSearch, ReportSearch, issue_date_range, ranked_evidence, report_answer
+from analyst.retrieval import LocalReportSearch, ReportSearch, issue_date_range, ranked_evidence, report_answer, price_evidence
 from scripts.index_reports import COLLECTION_PREFIX, index_reports
 
 
@@ -19,6 +19,11 @@ CHUNK = {
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_opec_front_month_average_is_price_evidence(self):
+        text = "The ICE Brent front-month contract declined by $3.40, or 4.3%, m-o-m, to average $74.95/b"
+        self.assertEqual(price_evidence("Цена Brent в отчёте OPEC", text), 1)
+        self.assertEqual(price_evidence("Цена WTI в отчёте OPEC", text), 0)
+
     def test_issue_month_is_distinct_from_forecast_period(self):
         self.assertIsNone(issue_date_range("Какой прогноз цены на январь 2027 года?"))
         self.assertEqual(
