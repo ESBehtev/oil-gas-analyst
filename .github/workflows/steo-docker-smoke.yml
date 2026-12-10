@@ -1,0 +1,38 @@
+name: STEO Docker smoke
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - compose.yaml
+      - requirements.txt
+      - 'analyst/**'
+      - 'scripts/**'
+      - '.github/workflows/steo-docker-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  index:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify Qdrant ingestion
+        shell: bash
+        run: |
+          export CORPUS_UID=$(id -u) CORPUS_GID=$(id -g)
+          mkdir -p data/index/steo/model-cache
+          docker compose build corpus-sync
+          docker compose --profile corpus-sync up -d qdrant
+          curl --retry 10 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:6333/readyz
+          printf '%s\n' '<table><tr><td>01/09/2024</td><td><a href="archives/jan24.pdf">PDF</a></td></tr></table>' > data/index/steo/smoke-archive.html
+          docker compose run --rm --no-deps corpus-sync python -m scripts.update_corpus --archive-html /app/data/index/steo/smoke-archive.html --require-complete
+          docker compose run --rm --no-deps corpus-sync python -m scripts.index_reports --qdrant-url http://qdrant:6333
+          first=$(curl -fsS http://127.0.0.1:6333/aliases)
+          docker compose run --rm --no-deps -e HF_HUB_OFFLINE=1 corpus-sync python -m scripts.index_reports --qdrant-url http://qdrant:6333
+          test "$(jq -r '.result.aliases[] | select(.alias_name=="steo") | .collection_name' <<< "$first")" = "$(curl -fsS http://127.0.0.1:6333/aliases | jq -r '.result.aliases[] | select(.alias_name=="steo") | .collection_name')"
+          count=$(curl -fsS -H 'Content-Type: application/json' --data '{"exact":true}' http://127.0.0.1:6333/collections/steo/points/count | jq -r .result.count)
+          test "$count" -gt 0
+          test "$count" -eq "$(wc -l < data/index/steo/steo.jsonl)"
+      - if: always()
+        run: docker compose --profile corpus-sync down -v
