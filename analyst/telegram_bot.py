@@ -70,6 +70,13 @@ def build_application(token, owner_id, graph):
             logger.warning("Agent request failed (%s)", type(error).__name__)
             await message.reply_text("Аналитик временно недоступен. Попробуйте позже.")
             return
+        if os.getenv("OUROBOROS_REVIEW_QUEUE"):
+            try:
+                from .review_queue import enqueue_review
+
+                await asyncio.to_thread(enqueue_review, question, result)
+            except OSError as error:
+                logger.warning("Cannot enqueue Ouroboros review (%s)", type(error).__name__)
         for part in format_answer(result):
             await message.reply_text(part, link_preview_options=LinkPreviewOptions(is_disabled=True))
 

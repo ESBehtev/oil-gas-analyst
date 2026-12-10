@@ -21,11 +21,60 @@ CHUNK = {
 class RetrievalTests(unittest.TestCase):
     def test_issue_month_is_distinct_from_forecast_period(self):
         self.assertIsNone(issue_date_range("Какой прогноз цены на январь 2027 года?"))
+        self.assertEqual(
+            issue_date_range("Какую цену Urals для порта Приморск EIA указало в STEO за январь 2024 года?"),
+            ("2024-01-01", "2024-02-01"),
+        )
         self.assertEqual(issue_date_range("В декабрьском отчёте 2026 какой прогноз на январь 2027?"),
                          ("2026-12-01", "2027-01-01"))
         self.assertEqual(issue_date_range("Что в майском выпуске 2024 года?"),
                          ("2024-05-01", "2024-06-01"))
         self.assertIsNone(issue_date_range("Сравни отчёт за май 2024 и отчёт за июнь 2024"))
+
+    def test_opec_issue_filters_dense_and_lexical_by_publisher(self):
+        from analyst.hybrid import BM25
+
+        opec = {**CHUNK, "publisher": "Organization of the Petroleum Exporting Countries",
+                "date": "2025-03-12", "id": "opec", "text": "World oil demand"}
+        eia = {**opec, "id": "eia", "publisher": "U.S. Energy Information Administration"}
+        question = "Спрос на нефть в отчёте ОПЕК за март 2025 world oil demand"
+        bounds = issue_date_range(question)
+        self.assertEqual(bounds, ("2025-03-01", "2025-04-01"))
+        self.assertEqual(BM25([eia, opec]).search(question, bounds, 5), [opec])
+        client = Mock()
+        client.request.return_value = {"points": []}
+        embedder = Mock()
+        embedder.encode.return_value = [[1.0]]
+        ReportSearch(client, embedder).dense_hits(question, bounds, 5)
+        body = client.request.call_args.args[2]
+        self.assertIn({"key": "publisher", "match": {"value": opec["publisher"]}},
+                      body["filter"]["must"])
+
+    def test_expanded_retry_preserves_original_publisher_and_month(self):
+        from analyst.hybrid import HybridReportSearch
+
+        opec = {**CHUNK, "publisher": "Organization of the Petroleum Exporting Countries",
+                "date": "2025-03-12", "id": "opec", "text": "World oil demand",
+                "locator": "https://www.opec.org/march.pdf#page=42"}
+        eia = {**opec, "id": "eia", "publisher": "U.S. Energy Information Administration",
+               "locator": "https://www.eia.gov/march.pdf#page=3"}
+        april = {**opec, "id": "april", "date": "2025-04-14",
+                 "locator": "https://www.opec.org/april.pdf#page=42"}
+        scope = "Спрос на нефть в OPEC MOMR за март 2025 года"
+        query = scope + " STEO world oil demand"
+        client = Mock()
+        client.request.return_value = {"points": []}
+        embedder = Mock()
+        embedder.encode.return_value = [[1.0]]
+        search = HybridReportSearch(client, embedder, records=[eia, opec, april], reranker=None)
+
+        result = search.search(query, scope_question=scope)
+
+        self.assertEqual([item.locator for item in result.items], [opec["locator"]])
+        self.assertEqual(client.request.call_args.args[2]["filter"]["must"], [
+            {"key": "date", "range": {"gte": "2025-03-01", "lt": "2025-04-01"}},
+            {"key": "publisher", "match": {"value": opec["publisher"]}},
+        ])
 
     def test_issue_month_filters_qdrant_and_local_price_candidates(self):
         january = {**CHUNK, "text": "Brent crude oil spot price (dollars per barrel) $82 $82 $79"}
@@ -137,3 +186,39 @@ class RetrievalTests(unittest.TestCase):
         embedder.encode.assert_not_called()
         points = client.request.call_args_list[4].args[2]["points"]
         self.assertEqual(points[0]["vector"], [0.6, 0.8])
+
+
+class HybridRetrievalTests(unittest.TestCase):
+    def test_bm25_adds_russian_query_match_within_the_requested_issue(self):
+        from analyst.hybrid import HybridReportSearch
+
+        gasoline = {**CHUNK, "id": "gasoline", "locator": "jan24.pdf#page=4",
+                    "text": "Retail gasoline prices fall in the forecast."}
+        duplicate = {**gasoline, "id": "duplicate"}
+        june = {**gasoline, "id": "june", "date": "2024-06-11", "locator": "jun24.pdf#page=4"}
+        client = Mock()
+        client.request.return_value = {"points": [{"score": 0.9, "payload": CHUNK}]}
+        embedder = Mock()
+        embedder.encode.return_value = [[1.0, 0.0]]
+        reranker = Mock(side_effect=lambda question, records: [
+            float("gasoline" in record["text"]) for record in records
+        ])
+        search = HybridReportSearch(client, embedder, records=[CHUNK, gasoline, duplicate, june],
+                                    reranker=reranker)
+        result = search.search("Что сказано о розничных ценах на бензин в отчёте за январь 2024 года?")
+        self.assertEqual([item.locator for item in result.items],
+                         [gasoline["locator"], CHUNK["locator"]])
+        self.assertEqual({record["id"] for record in reranker.call_args.args[1]},
+                         {CHUNK["id"], "gasoline", "duplicate"})
+
+    def test_empty_candidates_skip_reranker(self):
+        from analyst.hybrid import HybridReportSearch
+
+        client = Mock()
+        client.request.return_value = {"points": []}
+        embedder = Mock()
+        embedder.encode.return_value = [[1.0, 0.0]]
+        reranker = Mock()
+        search = HybridReportSearch(client, embedder, records=[CHUNK], reranker=reranker)
+        self.assertFalse(search.search("Какова температура?").sufficient)
+        reranker.assert_not_called()

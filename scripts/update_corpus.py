@@ -21,6 +21,9 @@ from scripts.fetch_latest_report import (
 )
 
 
+from scripts.report_sources import IEA_TITLE, IEA_URL, OPEC_METADATA, iea_highlights, open_opec
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_VERSION = 1
 
@@ -102,7 +105,30 @@ def collect_results(results, *, progress):
     return shards, failures
 
 
-def update_corpus(issues, reports, output, pinned, *, opener=urlopen, workers=1, progress=False, publish_partial=True):
+def update_iea(output, opener):
+    html = read_source(IEA_URL, 4 * 1024 * 1024, opener).decode()
+    published, items = iea_highlights(html)
+    if not items:
+        raise ValueError("No searchable IEA highlights")
+    checksum = hashlib.sha256(json.dumps([published, items], ensure_ascii=False).encode()).hexdigest()
+    records = [
+        {"id": f"iea-highlights:{checksum}:{index}", "title": IEA_TITLE,
+         "publisher": "International Energy Agency", "date": published, "language": "en",
+         "url": IEA_URL, "locator": IEA_URL, "sha256": checksum, "text": item}
+        for index, item in enumerate(items)
+    ]
+    shard = output / f"iea-highlights-{checksum}.jsonl"
+    with NamedTemporaryFile(dir=output, delete=False) as temp:
+        temp_path = Path(temp.name)
+    try:
+        write_jsonl(temp_path, records)
+        temp_path.replace(shard)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return shard
+
+
+def update_corpus(issues, reports, output, pinned, *, opener=urlopen, workers=1, progress=False, publish_partial=True, include_opec=False, include_iea=False):
     output.mkdir(parents=True, exist_ok=True)
     by_url = {}
     for published, url in issues:
@@ -113,6 +139,16 @@ def update_corpus(issues, reports, output, pinned, *, opener=urlopen, workers=1,
     else:
         with ProcessPoolExecutor(max_workers=workers) as pool:
             shards, failures = collect_results(pool.map(process, by_url.values()), progress=progress)
+    if include_opec:
+        try:
+            shards.append(update_issue(OPEC_METADATA, reports, output, pinned, open_opec))
+        except (OSError, ValueError, PyPdfError) as error:
+            failures.append({"url": OPEC_METADATA["url"], "error": str(error)})
+    if include_iea:
+        try:
+            shards.append(update_iea(output, opener))
+        except (OSError, ValueError) as error:
+            failures.append({"url": IEA_URL, "error": str(error)})
     if shards and (publish_partial or not failures):
         with NamedTemporaryFile(dir=output, delete=False) as temp:
             temp_path = Path(temp.name)
@@ -135,6 +171,8 @@ def main():
                         help="Parallel archive workers (default: 4)")
     parser.add_argument("--require-complete", action="store_true",
                         help="Keep the last dataset if any issue fails")
+    parser.add_argument("--include-opec", action="store_true")
+    parser.add_argument("--include-iea", action="store_true")
     args = parser.parse_args()
     pinned = json.loads((ROOT / "data/report_sources.json").read_text(encoding="utf-8"))
     try:
@@ -147,7 +185,8 @@ def main():
             raise ValueError("No matching STEO issues in the requested date range")
         result = update_corpus(
             issues, ROOT / "data/reports", ROOT / "data/index/steo", {pinned["url"]: pinned["sha256"]},
-            workers=args.workers, progress=True, publish_partial=not args.require_complete,
+            workers=args.workers, progress=True, publish_partial=not args.require_complete, include_opec=args.include_opec,
+            include_iea=args.include_iea,
         )
     except (OSError, ValueError) as error:
         raise SystemExit(f"STEO corpus update failed: {error}") from None

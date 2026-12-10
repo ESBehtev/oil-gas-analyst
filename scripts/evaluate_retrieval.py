@@ -1,7 +1,10 @@
 """Measure page-level Recall@5 on a small, manually labelled STEO benchmark."""
 import argparse
 import json
-from statistics import median
+import os
+from pathlib import Path
+import sys
+from statistics import median, quantiles
 from time import perf_counter
 
 from analyst.retrieval import DATASET, E5, Qdrant, ReportSearch, load_records
@@ -26,22 +29,61 @@ HOLDOUT = (
 )
 
 
+FRESH = (
+    ("Какой максимум спотовой цены Henry Hub 12 января описан в STEO за февраль 2024 года?", "feb24", 4),
+    ("Почему EIA понизило прогноз роста мировой добычи нефти в отчёте за март 2024 года?", "mar24", 3),
+    ("Какой объём экспорта СПГ из США на 2026 год был в отчёте за февраль 2025 года?", "feb25", 3),
+    ("Чем EIA объясняло рост потребления электричества в коммерческом секторе в STEO за март 2025 года?", "mar25", 4),
+    ("Какую розничную цену бензина в США на третий квартал EIA ожидало в отчёте за июль 2026 года?", "jul26", 4),
+    ("Какую долю солнечной генерации в США на 2027 год ожидали в отчёте за август 2026 года?", "aug26", 3),
+)
+
+
+def progress(message):
+    print(message, file=sys.stderr, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", choices=("development", "holdout", "all"), default="development")
+    parser.add_argument("--split", choices=("development", "holdout", "fresh", "benchmark100", "all"), default="development")
     parser.add_argument("--collection", default="steo")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--mode", choices=("baseline", "rrf", "hybrid"), default="baseline")
+    parser.add_argument("--qdrant-url", default=os.environ.get("QDRANT_URL"))
     args = parser.parse_args()
+    progress("Загрузка и прогрев E5…")
     embedder = E5()
     embedder.encode(["Brent"], "query")
-    search = ReportSearch(Qdrant(), embedder, alias=args.collection, records=load_records(DATASET))
-    splits = {"development": CASES, "holdout": HOLDOUT}
+    search_type = ReportSearch
+    search_options = {}
+    if args.mode != "baseline":
+        from analyst.hybrid import HybridReportSearch, local_reranker
+
+        if args.mode == "hybrid":
+            progress("Загрузка и прогрев реранкера…")
+            local_reranker().predict([("Brent", "Brent crude oil prices")], show_progress_bar=False)
+        else:
+            search_options["reranker"] = None
+        search_type = HybridReportSearch
+    client = Qdrant(args.qdrant_url) if args.qdrant_url else Qdrant()
+    progress("Чтение корпуса STEO…")
+    search = search_type(client, embedder, alias=args.collection, records=load_records(DATASET),
+                         **search_options)
+    if args.mode != "baseline":
+        progress("Построение индекса BM25…")
+        search.lexical
+    splits = {"development": CASES, "holdout": HOLDOUT, "fresh": FRESH}
+    if args.split == "benchmark100":
+        dataset = Path(__file__).with_name("steo_benchmark_100.json")
+        cases = json.loads(dataset.read_text(encoding="utf-8"))
+        splits = {"benchmark100": [(row["question"], row["issue"], row["page"]) for row in cases]}
     report = {}
     for split, cases in splits.items():
         if args.split not in (split, "all"):
             continue
         rows = []
-        for question, issue, page in cases:
+        for number, (question, issue, page) in enumerate(cases, 1):
+            progress(f"{split} {number}/{len(cases)} · {issue}…")
             expected = f"https://www.eia.gov/outlooks/steo/archives/{issue}.pdf#page={page}"
             start = perf_counter()
             urls = [evidence.locator for evidence in search.search(question).items]
@@ -49,8 +91,13 @@ def main():
             rank = urls.index(expected) + 1 if expected in urls else None
             rows.append({"question": question, "expected": expected, "rank": rank, "elapsed_ms": elapsed_ms})
         found = sum(row["rank"] is not None for row in rows)
-        report[split] = {"found": found, "total": len(rows),
-                         "median_ms": round(median(row["elapsed_ms"] for row in rows), 2), "cases": rows}
+        elapsed = [row["elapsed_ms"] for row in rows]
+        report[split] = {"mode": args.mode, "found": found, "total": len(rows),
+                         "top1": sum(row["rank"] == 1 for row in rows),
+                         "mrr_at_5": round(sum(1 / row["rank"] for row in rows if row["rank"]) / len(rows), 4),
+                         "median_ms": round(median(elapsed), 2),
+                         "p95_ms": round(quantiles(elapsed, n=20, method="inclusive")[-1], 2),
+                         "cases": rows}
         if not args.json:
             for row in rows:
                 print(f"{row['rank'] or '—'} | {row['expected']} | {row['question']}")

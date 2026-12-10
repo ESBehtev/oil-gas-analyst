@@ -1,20 +1,26 @@
 """Dated energy releases and published daily Brent prices from EIA/FRED."""
 import csv
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
 from html import unescape
 import io
+import logging
+import os
 import re
-from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 from xml.etree import ElementTree
 
 from .contracts import Evidence, Retrieval
 
 
+logger = logging.getLogger(__name__)
+
 EIA_FEED = "https://www.eia.gov/rss/todayinenergy.xml"
 BRENT_SERIES = "https://fred.stlouisfed.org/series/DCOILBRENTEU"
+BRENT_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU"
+SEARCH_DOMAINS = ("eia.gov", "iea.org", "opec.org", "reuters.com", "europa.eu", "gov.uk", "treasury.gov")
 BRENT_TITLE = "Brent spot · EIA/FRED"
 MAX_BYTES = 512 * 1024
 PRICE_MAX_AGE_DAYS = 5
@@ -43,8 +49,7 @@ def oil_price_question(question):
 
 
 def download(url):
-    request = Request(url, headers={"User-Agent": "OilGasAnalyst/1.0"})
-    with urlopen(request, timeout=8) as response:
+    with urlopen(url, timeout=12) as response:
         payload = response.read(MAX_BYTES + 1)
     if len(payload) > MAX_BYTES:
         raise ValueError("Energy data response is too large.")
@@ -104,18 +109,62 @@ def news_evidence(payload, question, today):
     return Retrieval(result, bool(result))
 
 
+def tavily_search(key, question, today):
+    import httpx
+
+    try:
+        response = httpx.post(
+            "https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"},
+            json={"query": question[:400], "topic": "news", "search_depth": "basic",
+                  "max_results": 6, "time_range": "month", "include_published_date": True,
+                  "include_domains": SEARCH_DOMAINS}, timeout=8,
+        )
+        response.raise_for_status()
+        results = response.json().get("results", [])
+    except (httpx.HTTPError, ValueError):
+        logger.warning("Tavily search unavailable")
+        return Retrieval((), False)
+
+    items = {}
+    for result in results:
+        url = result.get("url") or ""
+        parsed = urlsplit(url)
+        host = parsed.hostname or ""
+        if parsed.scheme != "https" or not any(host == domain or host.endswith("." + domain)
+                                               for domain in SEARCH_DOMAINS):
+            continue
+        try:
+            day = datetime.fromisoformat(result.get("published_date") or "").date()
+        except ValueError:
+            continue
+        if not 0 <= (today - day).days <= NEWS_MAX_AGE_DAYS:
+            continue
+        title = (result.get("title") or "").strip()
+        content = (result.get("content") or "").strip()
+        if title and content and url not in items:
+            items[url] = Evidence("web", title, day.isoformat(), url, content[:700])
+        if len(items) == 3:
+            break
+    return Retrieval(tuple(items.values()), bool(items))
+
+
 class EnergyWebSearch:
-    def __init__(self, fetch=download, today=lambda: datetime.now(timezone.utc).date()):
+    def __init__(self, fetch=download, today=lambda: datetime.now(timezone.utc).date(), *,
+                 search_key=None):
         self.fetch = fetch
         self.today = today
+        self.search_key = os.getenv("TAVILY_API_KEY", "") if search_key is None else search_key
 
     def search(self, question):
         today = self.today()
         if oil_price_question(question):
             if not BRENT.search(question) or OTHER_BENCHMARK.search(question):
                 return Retrieval((), False)
-            query = urlencode({"id": "DCOILBRENTEU", "cosd": today - timedelta(days=30)})
-            return price_evidence(self.fetch(f"https://fred.stlouisfed.org/graph/fredgraph.csv?{query}"), today)
+            return price_evidence(self.fetch(BRENT_CSV), today)
+        if self.search_key:
+            result = tavily_search(self.search_key, question, today)
+            if result.sufficient:
+                return result
         try:
             return news_evidence(self.fetch(EIA_FEED), question, today)
         except ElementTree.ParseError as error:

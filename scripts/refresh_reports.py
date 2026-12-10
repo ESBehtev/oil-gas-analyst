@@ -14,6 +14,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qdrant-url", default=QDRANT_URL)
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--include-opec", action="store_true")
+    parser.add_argument("--include-iea", action="store_true")
     args = parser.parse_args()
     output = ROOT / "data/index/steo"
     output.mkdir(parents=True, exist_ok=True)
@@ -27,7 +29,8 @@ def main():
             pinned = json.loads((ROOT / "data/report_sources.json").read_text(encoding="utf-8"))
             result = update_corpus(
                 issues, ROOT / "data/reports", output, {pinned["url"]: pinned["sha256"]},
-                workers=args.workers, progress=True, publish_partial=False,
+                workers=args.workers, progress=True, publish_partial=False, include_opec=args.include_opec,
+                include_iea=args.include_iea,
             )
             if result["failures"]:
                 print(json.dumps(result, ensure_ascii=False))

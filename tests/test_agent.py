@@ -1,9 +1,10 @@
 from datetime import date
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
-from analyst.agent import MAX_SOURCE_CHARS, Route, StaleForecastData, Synthesis, build_agent, calculate_brent, run_agent
+from analyst.agent import EvidenceReview, MAX_SOURCE_CHARS, Route, StaleForecastData, Synthesis, build_agent, calculate_brent, run_agent
 from analyst.contracts import Evidence, Retrieval
+from analyst.retrieval import LiveReports
 
 
 class AgentTests(unittest.TestCase):
@@ -99,3 +100,112 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(fallback.response_mode, "local")
         self.assertEqual(fallback.evidence, (self.item,))
         self.assertEqual(writer.invoke.call_count, 4)
+
+    def evidence_review_graph(self, *verdicts):
+        model = Mock()
+        planner, writer, reviewer = Mock(), Mock(), Mock()
+        planner.invoke.return_value = Route(intent="research")
+        reviewer.invoke.side_effect = verdicts
+        writer.invoke.return_value = Synthesis(findings=[{"text": "В отчёте указано $82.", "sources": [1]}])
+        model.with_structured_output.side_effect = [planner, writer, reviewer]
+        with patch.dict("os.environ", {"RAG_AGENTIC": "1"}):
+            return build_agent(self.reports, model), writer
+
+    def test_agentic_search_retries_once_and_uses_verified_pages(self):
+        relevant = Evidence("report", "STEO", "2024-01-09", "eia.pdf#page=7", "Brent: $82.")
+        self.reports.search.side_effect = [Retrieval((self.item,), True), Retrieval((relevant,), True)]
+        graph, writer = self.evidence_review_graph(
+            EvidenceReview(decision="insufficient", sources=[], search_terms="Brent spot price"),
+            EvidenceReview(decision="sufficient", sources=[1], search_terms=""),
+        )
+        question = "Какая цена Brent в отчёте за январь 2024 года?"
+        result = run_agent(question, graph)
+        self.assertEqual(self.reports.search.call_args.args[0], question + " Brent spot price")
+        self.assertEqual(result.steps, ("reports", "reports-review", "reports-retry", "reports-review"))
+        self.assertEqual(result.evidence, (relevant,))
+        writer.invoke.assert_called_once()
+
+    def test_agentic_search_does_not_synthesize_from_unverified_pages(self):
+        gap = EvidenceReview(decision="insufficient", sources=[], search_terms="Brent forecast")
+        graph, writer = self.evidence_review_graph(gap, gap)
+        result = run_agent("Какова цена Brent?", graph)
+        self.assertIn("недостаточно", result.message)
+        self.assertFalse(result.evidence)
+        self.assertEqual(self.reports.search.call_count, 2)
+        writer.invoke.assert_not_called()
+
+    def test_agentic_search_rejects_citation_outside_requested_issue(self):
+        graph, writer = self.evidence_review_graph(
+            EvidenceReview(decision="sufficient", sources=[1], search_terms=""),
+        )
+        result = run_agent("Какая цена Brent в отчёте за июнь 2024?", graph)
+        self.assertFalse(result.evidence)
+        self.assertIn("недостаточно", result.message)
+        writer.invoke.assert_not_called()
+
+    def test_selective_rerank_runs_only_after_insufficient_evidence(self):
+        gap = EvidenceReview(decision="insufficient", sources=[], search_terms="")
+        enough = EvidenceReview(decision="sufficient", sources=[1], search_terms="")
+        with patch.dict("os.environ", {"RAG_HYBRID": "retry"}):
+            self.reports = LiveReports()
+        question = "Какая цена Brent в отчёте за январь 2024 года?"
+        for verdicts, expected_calls in (
+            ((enough,), [call(question, hybrid=False)]),
+            ((gap, enough), [call(question, hybrid=False), call(question, hybrid=True)]),
+        ):
+            with self.subTest(verdicts=verdicts), patch.object(
+                self.reports, "_search", return_value=Retrieval((self.item,), True),
+            ) as search:
+                graph, writer = self.evidence_review_graph(*verdicts)
+                self.assertEqual(run_agent(question, graph).evidence, (self.item,))
+                self.assertEqual(search.call_args_list, expected_calls)
+                writer.invoke.assert_called_once()
+
+    def test_retry_expands_search_without_expanding_requested_scope(self):
+        gap = EvidenceReview(decision="insufficient", sources=[], search_terms="STEO world oil demand")
+        enough = EvidenceReview(decision="sufficient", sources=[1], search_terms="")
+        with patch.dict("os.environ", {"RAG_HYBRID": "retry"}):
+            self.reports = LiveReports()
+        question = "Спрос на нефть в OPEC MOMR за март 2025 года"
+        with patch.object(self.reports, "_search", return_value=Retrieval((self.item,), True)) as search:
+            graph, _ = self.evidence_review_graph(gap, enough)
+            run_agent(question, graph)
+        self.assertEqual(search.call_args_list, [
+            call(question, hybrid=False),
+            call(question + " STEO world oil demand", hybrid=True, scope_question=question),
+        ])
+
+    def test_selective_rerank_warns_when_evidence_review_is_disabled(self):
+        with patch.dict("os.environ", {"RAG_HYBRID": "retry", "RAG_AGENTIC": "0"}):
+            with self.assertLogs("analyst.agent", level="WARNING") as logs:
+                build_agent(LiveReports())
+        self.assertIn("requires RAG_AGENTIC=1", logs.output[0])
+
+    def test_table_fact_returns_verified_number_without_synthesis(self):
+        from analyst.rag_agent import TableFact
+
+        fact = TableFact("Средняя цена Brent", "2024", "82", "долл. США за баррель", self.item)
+        self.reports = LiveReports()
+        with patch.dict("os.environ", {"RAG_TABLE_AGENT": "1"}), patch(
+            "analyst.agent.annual_table_fact", return_value=fact,
+        ), patch.object(self.reports, "search") as search:
+            graph, writer = self.evidence_review_graph()
+            answer = run_agent("Какая цена Brent в STEO за январь 2024 года?", graph)
+        self.assertIn("82 долл. США за баррель [1]", answer.message)
+        self.assertEqual(answer.steps, ("reports", "reports-table"))
+        self.assertEqual(answer.evidence, (self.item,))
+        search.assert_not_called()
+        writer.invoke.assert_not_called()
+
+    def test_forecast_revision_notes_rounded_values(self):
+        item = Evidence("report", "STEO", "2024-10-08", "oct24.pdf#page=4",
+                        "Brent $78 Previous forecast $84 Percentage change -7.7%")
+        self.reports.search.return_value = Retrieval((item,), True)
+        model = Mock()
+        planner, writer = Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer]
+        planner.invoke.return_value = Route(intent="research")
+        writer.invoke.return_value = Synthesis(findings=[{"text": "Прогноз пересмотрен.", "sources": [1]}])
+        answer = run_agent("Как пересмотрели прогноз Brent?", build_agent(self.reports, model))
+        self.assertIn("округлены", answer.message)
+        self.assertIn("округлённые", writer.invoke.call_args.args[0][0][1])
