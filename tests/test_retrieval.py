@@ -5,7 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 import unittest
 from unittest.mock import Mock, call
 
-from analyst.retrieval import ReportSearch, ranked_evidence, report_answer
+from analyst.retrieval import LocalReportSearch, ReportSearch, issue_date_range, ranked_evidence, report_answer
 from scripts.index_reports import COLLECTION_PREFIX, index_reports
 
 
@@ -19,6 +19,51 @@ CHUNK = {
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_issue_month_is_distinct_from_forecast_period(self):
+        self.assertIsNone(issue_date_range("Какой прогноз цены на январь 2027 года?"))
+        self.assertEqual(issue_date_range("В декабрьском отчёте 2026 какой прогноз на январь 2027?"),
+                         ("2026-12-01", "2027-01-01"))
+        self.assertEqual(issue_date_range("Что в майском выпуске 2024 года?"),
+                         ("2024-05-01", "2024-06-01"))
+        self.assertIsNone(issue_date_range("Сравни отчёт за май 2024 и отчёт за июнь 2024"))
+
+    def test_issue_month_filters_qdrant_and_local_price_candidates(self):
+        january = {**CHUNK, "text": "Brent crude oil spot price (dollars per barrel) $82 $82 $79"}
+        june = {**january, "id": "june", "date": "2024-06-11", "locator": "jun24.pdf#page=3"}
+        records = [january, june]
+        question = "Какой прогноз цены Brent в отчёте за январь 2024 года?"
+        client = Mock()
+        client.request.return_value = {"points": []}
+        embedder = Mock()
+        embedder.encode.return_value = [[1.0, 0.0]]
+        result = ReportSearch(client, embedder, records=records).search(question)
+        self.assertEqual([item.locator for item in result.items], [january["locator"]])
+        self.assertEqual(client.request.call_args.args[2]["filter"], {
+            "must": [{"key": "date", "range": {"gte": "2024-01-01", "lt": "2024-02-01"}}],
+        })
+        local = LocalReportSearch(records, embedder)
+        self.assertEqual(local.search(question), result)
+        missing = "Какой прогноз цены Brent в отчёте за февраль 2024 года?"
+        self.assertFalse(local.search(missing).sufficient)
+        self.assertFalse(ReportSearch(client, embedder, records=records).search(missing).sufficient)
+
+    def test_dated_topic_can_add_a_page_outside_semantic_candidates(self):
+        terminal_record = {**CHUNK, "id": "terminal", "locator": "jan24.pdf#page=4",
+                           "text": "U.S. LNG exports rise as new export facilities enter service."}
+        broad_record = {**CHUNK, "text": "U.S. LNG exports increase."}
+        other_month = {**terminal_record, "id": "other", "date": "2024-06-11",
+                       "locator": "jun24.pdf#page=4"}
+        client = Mock()
+        client.request.return_value = {"points": [{"score": 0.9, "payload": broad_record}]}
+        embedder = Mock()
+        embedder.encode.return_value = [[1.0, 0.0]]
+        search = ReportSearch(client, embedder, records=[other_month, broad_record, terminal_record])
+        question = "Что сказано про экспорт СПГ и новые терминалы в отчёте за январь 2024 года?"
+        self.assertEqual([item.locator for item in search.search(question).items],
+                         [terminal_record["locator"], broad_record["locator"]])
+        self.assertEqual([item.locator for item in search.search("Что сказано про экспорт СПГ и новые терминалы?").items],
+                         [broad_record["locator"]])
+
     def test_index_publishes_only_after_confirming_exact_count(self):
         client = Mock()
         embedder = Mock(size=2)

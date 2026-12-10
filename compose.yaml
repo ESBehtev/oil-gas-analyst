@@ -1,14 +1,57 @@
 services:
   analyst:
     build: .
+    restart: unless-stopped
+    depends_on:
+      - qdrant
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data/index/steo:/app/data/index/steo:ro
+      - analyst_model_cache:/home/analyst/.cache/huggingface
     ports:
       - "127.0.0.1:${STREAMLIT_SERVER_PORT:-8501}:${STREAMLIT_SERVER_PORT:-8501}"
     environment:
       STREAMLIT_SERVER_PORT: ${STREAMLIT_SERVER_PORT:-8501}
+      QDRANT_URL: http://qdrant:6333
+      LANGFUSE_BASE_URL: ${LANGFUSE_DOCKER_BASE_URL:-http://langfuse-web:3000}
       STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+  telegram:
+    build:
+      context: .
+      target: telegram
+    profiles: [telegram]
+    restart: unless-stopped
+    depends_on:
+      - qdrant
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      LANGFUSE_BASE_URL: ${LANGFUSE_DOCKER_BASE_URL:-http://langfuse-web:3000}
+    volumes:
+      - ./data/index/steo:/app/data/index/steo:ro
+      - analyst_model_cache:/home/analyst/.cache/huggingface
+
+  ouroboros-billing:
+    image: python:3.12-slim
+    profiles: [ouroboros]
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    environment:
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      AITUNNEL_RUB_PER_USD: ${AITUNNEL_RUB_PER_USD:-}
+    ports:
+      - "127.0.0.1:8781:8781"
+    volumes:
+      - ./scripts/aitunnel_bridge.py:/app/aitunnel_bridge.py:ro
+    command: ["python", "-B", "/app/aitunnel_bridge.py", "--bind", "0.0.0.0"]
+
   qdrant:
     image: qdrant/qdrant:v1.15.5
-    profiles: [rag, corpus-sync]
     restart: unless-stopped
     ports:
       - "127.0.0.1:6333:6333"
@@ -49,3 +92,4 @@ services:
 
 volumes:
   qdrant_storage:
+  analyst_model_cache:
