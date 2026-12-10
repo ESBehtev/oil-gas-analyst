@@ -1,0 +1,702 @@
+[
+  {
+    "question": "Как изменится выработка электроэнергии в США в 2023 и 2024 годах в STEO за февраль 2023 года?",
+    "issue": "feb23",
+    "page": 3,
+    "anchor": "Electricity generation in our forecast falls by 2%",
+    "kind": "narrative"
+  },
+  {
+    "question": "За счёт каких источников EIA ожидало компенсировать снижение доли угля в STEO за февраль 2023 года?",
+    "issue": "feb23",
+    "page": 3,
+    "anchor": "offset by increases in the share of generation from renewable sources",
+    "kind": "narrative"
+  },
+  {
+    "question": "Как запрет ЕС на морской импорт российских нефтепродуктов должен был повлиять на загрузку НПЗ России в STEO за февраль 2023 года?",
+    "issue": "feb23",
+    "page": 3,
+    "anchor": "cause refineries in Russia to reduce crude oil inputs",
+    "kind": "narrative"
+  },
+  {
+    "question": "Как изменился метод прогноза погоды в модели EIA в STEO за май 2023 года?",
+    "issue": "may23",
+    "page": 3,
+    "anchor": "combine a 30-year trendline",
+    "kind": "narrative"
+  },
+  {
+    "question": "Сколько природного газа американская электроэнергетика должна была потреблять в сутки с мая по сентябрь в STEO за май 2023 года?",
+    "issue": "may23",
+    "page": 3,
+    "anchor": "averaging about 38 billion cubic feet",
+    "kind": "narrative"
+  },
+  {
+    "question": "На сколько процентов ожидалось падение потребления угля в электроэнергетике США в STEO за май 2023 года?",
+    "issue": "may23",
+    "page": 3,
+    "anchor": "coal consumption in the electric power sector will fall by 13%",
+    "kind": "narrative"
+  },
+  {
+    "question": "Чем объяснялся рост нефтяных цен с июня в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 3,
+    "anchor": "extended voluntary cuts to Saudi",
+    "kind": "narrative"
+  },
+  {
+    "question": "На сколько должна была вырасти добыча жидких углеводородов за пределами ОПЕК в 2023 году в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 3,
+    "anchor": "Non-OPEC production increases by 2.1 million",
+    "kind": "narrative"
+  },
+  {
+    "question": "Как Пермский бассейн поддерживал добычу сухого газа США в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 3,
+    "anchor": "Associated natural gas production growth in the Permian Basin",
+    "kind": "narrative"
+  },
+  {
+    "question": "Что привело к почти рекордному спросу на электричество в США в июле в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 4,
+    "anchor": "Hot temperatures in July, especially in the southern states",
+    "kind": "narrative"
+  },
+  {
+    "question": "Сколько природного газа EIA оценивало в американских хранилищах на конец октября в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 3,
+    "anchor": "inventories totaled 3,835 billion",
+    "kind": "narrative"
+  },
+  {
+    "question": "На сколько должна была вырасти мировая добыча жидкого топлива в 2024 году в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 3,
+    "anchor": "increase by 1.0 million barrels per day",
+    "kind": "narrative"
+  },
+  {
+    "question": "Почему экспорт угля США вернулся к допандемийному уровню в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 4,
+    "anchor": "driven by record-high global coal demand",
+    "kind": "narrative"
+  },
+  {
+    "question": "На сколько EIA снизило оценку резервных мощностей Ирака в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 4,
+    "anchor": "lowered our estimate of Iraq’s spare capacity by about 0.4 million",
+    "kind": "narrative"
+  },
+  {
+    "question": "Как изменили оценку мирового потребления жидкого топлива за 2022 год в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 3,
+    "anchor": "revised the 2022 global liquid fuels consumption data",
+    "kind": "narrative"
+  },
+  {
+    "question": "Насколько запасы газа в США превышали средний уровень за пять лет на конец зимнего сезона отбора в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 3,
+    "anchor": "ended with 39% more natural gas in storage",
+    "kind": "narrative"
+  },
+  {
+    "question": "Что должно было увеличить бытовое потребление электричества в США почти на 4% в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 4,
+    "anchor": "hotter summer temperatures this year",
+    "kind": "narrative"
+  },
+  {
+    "question": "Как закрытие порта Балтимор повлияло на прогноз экспорта угля в апреле и мае в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 4,
+    "anchor": "more than 30% in April and 20% in May",
+    "kind": "narrative"
+  },
+  {
+    "question": "Учитывались ли последствия урагана «Берил» при моделировании в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "does not include any potential effects from Hurricane Beryl",
+    "kind": "narrative"
+  },
+  {
+    "question": "Какими были оценки средней цены Brent в первом и втором полугодиях 2024 года в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "up from $84/b in 1H24",
+    "kind": "narrative"
+  },
+  {
+    "question": "Почему расходы на бензин должны были занять меньшую долю дохода домохозяйств в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "increased vehicle efficiency, and rising incomes",
+    "kind": "narrative"
+  },
+  {
+    "question": "Какой уровень Henry Hub ожидался во втором полугодии 2024 года в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "almost $2.90 per million British thermal units",
+    "kind": "narrative"
+  },
+  {
+    "question": "Насколько запасы газа США на конец июня превышали пятилетнюю норму в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 4,
+    "anchor": "19% more natural gas",
+    "kind": "narrative"
+  },
+  {
+    "question": "Чем объяснялся рост выработки электричества в США в первом полугодии 2024 года в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 4,
+    "anchor": "a hotter-than-normal start to summer",
+    "kind": "narrative"
+  },
+  {
+    "question": "Как пересмотрели прогноз средней спотовой цены Brent на 2025 год в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 3,
+    "anchor": "$78 per barrel (b) in 2025",
+    "kind": "narrative"
+  },
+  {
+    "question": "Для какого нефтепродукта прогноз цены изменился сильнее всего в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 3,
+    "anchor": "largest change from our last forecast is for propane",
+    "kind": "narrative"
+  },
+  {
+    "question": "На сколько выросла спотовая цена Henry Hub в сентябре в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 3,
+    "anchor": "rose by 15%",
+    "kind": "narrative"
+  },
+  {
+    "question": "Какой рост розничных продаж электричества домохозяйствам прогнозировался на 2024 и 2025 годы в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 4,
+    "anchor": "residential electricity sales to increase by 3% in 2024",
+    "kind": "narrative"
+  },
+  {
+    "question": "Почему EIA ожидало давления на нефтяные цены в течение следующих двух лет в STEO за январь 2025 года?",
+    "issue": "jan25",
+    "page": 3,
+    "anchor": "global oil production will grow more than global oil demand",
+    "kind": "narrative"
+  },
+  {
+    "question": "Какие факторы должны были увеличить мировую добычу нефти в STEO за январь 2025 года?",
+    "issue": "jan25",
+    "page": 3,
+    "anchor": "unwinding of OPEC+ production cuts",
+    "kind": "narrative"
+  },
+  {
+    "question": "На сколько должно было увеличиться мировое потребление жидкого топлива в 2025 году в STEO за январь 2025 года?",
+    "issue": "jan25",
+    "page": 4,
+    "anchor": "increase by 1.3 million b/d in 2025",
+    "kind": "narrative"
+  },
+  {
+    "question": "Сколько новых солнечных мощностей ожидали в электроэнергетике США в STEO за январь 2025 года?",
+    "issue": "jan25",
+    "page": 4,
+    "anchor": "26 gigawatts (GW) of new solar capacity",
+    "kind": "narrative"
+  },
+  {
+    "question": "Чью модель EIA использовало для макроэкономических предпосылок США в STEO за июнь 2025 года?",
+    "issue": "jun25",
+    "page": 3,
+    "anchor": "S&P Global’s macroeconomic model",
+    "kind": "narrative"
+  },
+  {
+    "question": "Что американское бюро BIS сообщило по лицензиям на экспорт этана в STEO за июнь 2025 года?",
+    "issue": "jun25",
+    "page": 3,
+    "anchor": "deny applications for ethane export",
+    "kind": "narrative"
+  },
+  {
+    "question": "Какие регионы электросетей EIA выделило при пересмотре прогноза спроса в STEO за июнь 2025 года?",
+    "issue": "jun25",
+    "page": 4,
+    "anchor": "Electricity Reliability Council of Texas (ERCOT) and PJM",
+    "kind": "narrative"
+  },
+  {
+    "question": "На сколько прогнозировался рост выработки электричества летом 2025 года в STEO за июнь 2025 года?",
+    "issue": "jun25",
+    "page": 4,
+    "anchor": "electricity generation this summer will increase by 1%",
+    "kind": "narrative"
+  },
+  {
+    "question": "Почему ожидалось снижение нефтяных цен в ближайшие месяцы в STEO за октябрь 2025 года?",
+    "issue": "oct25",
+    "page": 3,
+    "anchor": "global oil inventories to rise through 2026",
+    "kind": "narrative"
+  },
+  {
+    "question": "Как должна была измениться цена газа Henry Hub с сентября 2025 по январь 2026 года в STEO за октябрь 2025 года?",
+    "issue": "oct25",
+    "page": 4,
+    "anchor": "$4.10/MMBtu in January 2026",
+    "kind": "narrative"
+  },
+  {
+    "question": "Какие проекты должны были увеличить экспортные мощности СПГ США в STEO за октябрь 2025 года?",
+    "issue": "oct25",
+    "page": 4,
+    "anchor": "Plaquemines LNG and Corpus Christi LNG Stage",
+    "kind": "narrative"
+  },
+  {
+    "question": "Чем объяснялся рост потребления угля в электроэнергетике в первом полугодии 2025 года в STEO за октябрь 2025 года?",
+    "issue": "oct25",
+    "page": 4,
+    "anchor": "driven by higher electricity demand and higher natural gas prices",
+    "kind": "narrative"
+  },
+  {
+    "question": "Какую среднюю спотовую цену Brent ожидало EIA на 2023 год в STEO за май 2023 года?",
+    "issue": "may23",
+    "page": 3,
+    "anchor": "Brent crude oil spot price",
+    "kind": "table"
+  },
+  {
+    "question": "Сколько должен был стоить галлон бензина в рознице США в среднем за 2024 год в STEO за май 2023 года?",
+    "issue": "may23",
+    "page": 3,
+    "anchor": "Retail gasoline price",
+    "kind": "table"
+  },
+  {
+    "question": "Какой среднесуточный объём добычи сырой нефти в США прогнозировался на 2023 год в STEO за май 2023 года?",
+    "issue": "may23",
+    "page": 3,
+    "anchor": "U.S. crude oil production",
+    "kind": "table"
+  },
+  {
+    "question": "По какой средней цене за MMBtu ожидался природный газ на Henry Hub в 2024 году в STEO за май 2023 года?",
+    "issue": "may23",
+    "page": 3,
+    "anchor": "Natural gas price at Henry Hub",
+    "kind": "table"
+  },
+  {
+    "question": "Какой валовой экспорт СПГ из США ожидался в 2023 году в STEO за май 2023 года?",
+    "issue": "may23",
+    "page": 3,
+    "anchor": "U.S. liquefied natural gas gross exports",
+    "kind": "table"
+  },
+  {
+    "question": "Какую долю выработки электричества в США должен был дать природный газ в 2024 году в STEO за май 2023 года?",
+    "issue": "may23",
+    "page": 3,
+    "anchor": "generation Natural gas",
+    "kind": "table"
+  },
+  {
+    "question": "Какая доля электрогенерации США должна была прийтись на уголь в 2023 году в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 3,
+    "anchor": "Coal",
+    "kind": "table"
+  },
+  {
+    "question": "На какую долю выработки электричества из ВИЭ в США рассчитывало EIA в 2024 году в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 3,
+    "anchor": "Renewables",
+    "kind": "table"
+  },
+  {
+    "question": "Какую долю электрогенерации США должны были обеспечить АЭС в 2023 году в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 3,
+    "anchor": "Nuclear",
+    "kind": "table"
+  },
+  {
+    "question": "Какой темп роста ВВП США ожидался в 2024 году в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 3,
+    "anchor": "U.S. GDP",
+    "kind": "table"
+  },
+  {
+    "question": "Какой объём выбросов CO₂ в США прогнозировался на 2023 год в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 3,
+    "anchor": "U.S. CO2 emissions",
+    "kind": "table"
+  },
+  {
+    "question": "Какую среднюю спотовую цену Brent ожидало EIA на 2024 год в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 3,
+    "anchor": "Brent crude oil spot price",
+    "kind": "table"
+  },
+  {
+    "question": "Сколько должен был стоить галлон бензина в рознице США в среднем за 2023 год в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 3,
+    "anchor": "Retail gasoline price",
+    "kind": "table"
+  },
+  {
+    "question": "Какой среднесуточный объём добычи сырой нефти в США прогнозировался на 2024 год в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 3,
+    "anchor": "U.S. crude oil production",
+    "kind": "table"
+  },
+  {
+    "question": "По какой средней цене за MMBtu ожидался природный газ на Henry Hub в 2023 году в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 3,
+    "anchor": "Natural gas price at Henry Hub",
+    "kind": "table"
+  },
+  {
+    "question": "Какой валовой экспорт СПГ из США ожидался в 2024 году в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 3,
+    "anchor": "U.S. liquefied natural gas gross exports",
+    "kind": "table"
+  },
+  {
+    "question": "Какую долю выработки электричества в США должен был дать природный газ в 2023 году в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 3,
+    "anchor": "generation Natural gas",
+    "kind": "table"
+  },
+  {
+    "question": "Какая доля электрогенерации США должна была прийтись на уголь в 2024 году в STEO за ноябрь 2023 года?",
+    "issue": "nov23",
+    "page": 3,
+    "anchor": "Coal",
+    "kind": "table"
+  },
+  {
+    "question": "На какую долю выработки электричества из ВИЭ в США рассчитывало EIA в 2024 году в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 3,
+    "anchor": "Renewables",
+    "kind": "table"
+  },
+  {
+    "question": "Какую долю электрогенерации США должны были обеспечить АЭС в 2025 году в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 3,
+    "anchor": "Nuclear",
+    "kind": "table"
+  },
+  {
+    "question": "Какой темп роста ВВП США ожидался в 2024 году в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 3,
+    "anchor": "U.S. GDP",
+    "kind": "table"
+  },
+  {
+    "question": "Какой объём выбросов CO₂ в США прогнозировался на 2025 год в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 3,
+    "anchor": "U.S. CO2 emissions",
+    "kind": "table"
+  },
+  {
+    "question": "Какую среднюю спотовую цену Brent ожидало EIA на 2024 год в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 3,
+    "anchor": "Brent crude oil spot price",
+    "kind": "table"
+  },
+  {
+    "question": "Сколько должен был стоить галлон бензина в рознице США в среднем за 2025 год в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 3,
+    "anchor": "Retail gasoline price",
+    "kind": "table"
+  },
+  {
+    "question": "Какой среднесуточный объём добычи сырой нефти в США прогнозировался на 2024 год в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "U.S. crude oil production",
+    "kind": "table"
+  },
+  {
+    "question": "По какой средней цене за MMBtu ожидался природный газ на Henry Hub в 2025 году в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "Natural gas price at Henry Hub",
+    "kind": "table"
+  },
+  {
+    "question": "Какой валовой экспорт СПГ из США ожидался в 2024 году в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "U.S. liquefied natural gas gross exports",
+    "kind": "table"
+  },
+  {
+    "question": "Какую долю выработки электричества в США должен был дать природный газ в 2025 году в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "generation Natural gas",
+    "kind": "table"
+  },
+  {
+    "question": "Какая доля электрогенерации США должна была прийтись на уголь в 2024 году в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "Coal",
+    "kind": "table"
+  },
+  {
+    "question": "На какую долю выработки электричества из ВИЭ в США рассчитывало EIA в 2025 году в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 3,
+    "anchor": "Renewables",
+    "kind": "table"
+  },
+  {
+    "question": "Какую долю электрогенерации США должны были обеспечить АЭС в 2024 году в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 3,
+    "anchor": "Nuclear",
+    "kind": "table"
+  },
+  {
+    "question": "Какой темп роста ВВП США ожидался в 2025 году в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 3,
+    "anchor": "U.S. GDP",
+    "kind": "table"
+  },
+  {
+    "question": "Какой объём выбросов CO₂ в США прогнозировался на 2024 год в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 3,
+    "anchor": "U.S. CO2 emissions",
+    "kind": "table"
+  },
+  {
+    "question": "Какую среднюю спотовую цену Brent ожидало EIA на 2025 год в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 3,
+    "anchor": "Brent crude oil spot price",
+    "kind": "table"
+  },
+  {
+    "question": "Какой объём выбросов CO₂ в США прогнозировался на 2024 год в STEO за ноябрь 2024 года?",
+    "issue": "nov24",
+    "page": 3,
+    "anchor": "U.S. CO2 emissions",
+    "kind": "table"
+  },
+  {
+    "question": "Какую среднюю спотовую цену Brent ожидало EIA на 2025 год в STEO за ноябрь 2024 года?",
+    "issue": "nov24",
+    "page": 3,
+    "anchor": "Brent crude oil spot price",
+    "kind": "table"
+  },
+  {
+    "question": "Сколько должен был стоить галлон бензина в рознице США в среднем за 2024 год в STEO за ноябрь 2024 года?",
+    "issue": "nov24",
+    "page": 3,
+    "anchor": "Retail gasoline price",
+    "kind": "table"
+  },
+  {
+    "question": "Какой среднесуточный объём добычи сырой нефти в США прогнозировался на 2025 год в STEO за ноябрь 2024 года?",
+    "issue": "nov24",
+    "page": 3,
+    "anchor": "U.S. crude oil production",
+    "kind": "table"
+  },
+  {
+    "question": "По какой средней цене за MMBtu ожидался природный газ на Henry Hub в 2024 году в STEO за ноябрь 2024 года?",
+    "issue": "nov24",
+    "page": 3,
+    "anchor": "Natural gas price at Henry Hub",
+    "kind": "table"
+  },
+  {
+    "question": "Какой валовой экспорт СПГ из США ожидался в 2025 году в STEO за ноябрь 2024 года?",
+    "issue": "nov24",
+    "page": 3,
+    "anchor": "U.S. liquefied natural gas gross exports",
+    "kind": "table"
+  },
+  {
+    "question": "На сколько июльская средняя цена Brent превысила июньскую в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 5,
+    "anchor": "up $5/b from June",
+    "kind": "detail"
+  },
+  {
+    "question": "Какой прирост добычи Бразилии прогнозировался между 2022 и 2024 годами в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 6,
+    "anchor": "Brazil will increase production by 0.5 million b/d",
+    "kind": "detail"
+  },
+  {
+    "question": "Почему после стабилизации добычи нефти США в начале 2024 года прирост должен был замедлиться в STEO за август 2023 года?",
+    "issue": "aug23",
+    "page": 7,
+    "anchor": "growth in well-level productivity will slow",
+    "kind": "detail"
+  },
+  {
+    "question": "На сколько повысили оценку мирового потребления жидких топлив за 2022 год в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 5,
+    "anchor": "by nearly 0.8 million barrels per day",
+    "kind": "detail"
+  },
+  {
+    "question": "С какой скоростью ожидалось сокращение мировых запасов нефти во втором квартале 2024 года в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 6,
+    "anchor": "by more than 0.9 million b/d in 2Q24",
+    "kind": "detail"
+  },
+  {
+    "question": "Какую часть пересмотра прогноза розничной цены бензина EIA объясняло подорожанием нефти в STEO за апрель 2024 года?",
+    "issue": "apr24",
+    "page": 7,
+    "anchor": "responsible for about half of the increase",
+    "kind": "detail"
+  },
+  {
+    "question": "До какого уровня опустилась цена Brent 4 июня после встречи ОПЕК+ в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 5,
+    "anchor": "fell to $75/b on June 4",
+    "kind": "detail"
+  },
+  {
+    "question": "Как нападения в Красном море влияли на нефтяные цены при отсутствии прямого сокращения предложения в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 6,
+    "anchor": "higher shipping costs and an ongoing risk premium",
+    "kind": "detail"
+  },
+  {
+    "question": "Какое среднесуточное потребление бензина ожидалось в США в 2025 году в STEO за июль 2024 года?",
+    "issue": "jul24",
+    "page": 7,
+    "anchor": "gasoline consumption will average 8.9 million b/d",
+    "kind": "detail"
+  },
+  {
+    "question": "На сколько подешевела Brent в сентябре относительно августа в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 5,
+    "anchor": "down $6/b from August",
+    "kind": "detail"
+  },
+  {
+    "question": "С какой средней скоростью должны были накапливаться мировые запасы нефти во втором полугодии 2025 года в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 6,
+    "anchor": "almost 0.6 million b/d in 2H25",
+    "kind": "detail"
+  },
+  {
+    "question": "Почему EIA повысило историческую оценку добычи сырой нефти в Ираке в STEO за октябрь 2024 года?",
+    "issue": "oct24",
+    "page": 7,
+    "anchor": "new refining capacity in Iraq",
+    "kind": "detail"
+  },
+  {
+    "question": "Как изменилась средняя цена Brent в декабре относительно декабря 2023 года в STEO за январь 2025 года?",
+    "issue": "jan25",
+    "page": 5,
+    "anchor": "$4/b lower than in the same month in 2023",
+    "kind": "detail"
+  },
+  {
+    "question": "Какой риск для цены нефти связан с ослаблением дисциплины участников ОПЕК+ в STEO за январь 2025 года?",
+    "issue": "jan25",
+    "page": 6,
+    "anchor": "weakening commitment among OPEC+ producers",
+    "kind": "detail"
+  },
+  {
+    "question": "Какую страну EIA назвало главным источником роста спроса на нефть в своём прогнозе в STEO за январь 2025 года?",
+    "issue": "jan25",
+    "page": 7,
+    "anchor": "India is now the leading source",
+    "kind": "detail"
+  },
+  {
+    "question": "Как прогноз чистого экспорта этана из США на 2026 год изменился относительно майского выпуска в STEO за июнь 2025 года?",
+    "issue": "jun25",
+    "page": 5,
+    "anchor": "0.41 0.31 Previous forecast 0.54 0.64",
+    "kind": "detail"
+  },
+  {
+    "question": "До какой средней цены снизилась Brent в мае и насколько это ниже апреля в STEO за июнь 2025 года?",
+    "issue": "jun25",
+    "page": 6,
+    "anchor": "$64 per barrel (b) in May, $4/b lower",
+    "kind": "detail"
+  },
+  {
+    "question": "Почему EIA изменило предпосылки о добыче на бразильском месторождении Bacalhau в STEO за июнь 2025 года?",
+    "issue": "jun25",
+    "page": 7,
+    "anchor": "vessel is set to begin earlier",
+    "kind": "detail"
+  },
+  {
+    "question": "Какие средние цены Brent прогнозировались на четвёртый квартал 2025 года и первое полугодие 2026 года в STEO за октябрь 2025 года?",
+    "issue": "oct25",
+    "page": 5,
+    "anchor": "$62/b in the fourth quarter of 2025",
+    "kind": "detail"
+  },
+  {
+    "question": "На сколько прогнозировался прирост добычи сырой нефти ОПЕК+ в 2025 и 2026 годах в STEO за октябрь 2025 года?",
+    "issue": "oct25",
+    "page": 7,
+    "anchor": "increases by 0.5 million b/d in 2025 and 0.6 million b/d in 2026",
+    "kind": "detail"
+  }
+]

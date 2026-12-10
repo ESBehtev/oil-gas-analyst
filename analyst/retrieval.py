@@ -1,5 +1,6 @@
 """Semantic retrieval for published STEO reports."""
 import json
+import os
 from pathlib import Path
 import re
 from urllib.error import HTTPError, URLError
@@ -49,11 +50,11 @@ MONTH_ADJECTIVE = "|".join(
     for stem in MONTH_STEMS
 )
 ISSUE_MONTH = re.compile(
-    rf"\b(?:(?:выпуск\w*|отч[её]т\w*)\s+(?:за|от)\s+"
+    rf"\b(?:(?:выпуск\w*|отч[её]т\w*(?:\s+(?:опек|opec|мэа|iea|eia))?|steo|momr|omr)\s+(?:за|от)\s+"
     rf"|(?:опубликовал\w*|опубликован\w*|вышел|вышла|вышло)\s+в\s+)"
     rf"(?P<month>{MONTH_NAME})\s+(?P<year>[1-9]\d{{3}})\b"
     rf"|\b(?P<adjective>{MONTH_ADJECTIVE})(?:ь?ск)(?:ий|ом|ого|ому|им)\s+"
-    rf"(?:выпуск\w*|отч[её]т\w*)\s+(?P<issue_year>[1-9]\d{{3}})\b",
+    rf"(?:выпуск\w*|отч[её]т\w*|steo|momr|omr)\s+(?P<issue_year>[1-9]\d{{3}})\b",
     re.IGNORECASE,
 )
 
@@ -75,11 +76,27 @@ def issue_date_range(question):
     return f"{year:04d}-{month:02d}-01", f"{next_year:04d}-{next_month:02d}-01"
 
 
-def issue_records(records, bounds):
-    if bounds is None:
+PUBLISHERS = (
+    (r"\bsteo\b|\bshort-term energy outlook\b|\bотч[её]т\w* eia\b",
+     "U.S. Energy Information Administration"),
+    (r"\bmomr\b|\bотч[её]т\w* (?:опек|opec)\b",
+     "Organization of the Petroleum Exporting Countries"),
+    (r"\bomr\b|\bотч[её]т\w* (?:мэа|iea)\b",
+     "International Energy Agency"),
+)
+
+
+def requested_publisher(question):
+    publishers = [publisher for pattern, publisher in PUBLISHERS if re.search(pattern, question, re.I)]
+    return publishers[0] if len(publishers) == 1 else None
+
+
+def issue_records(records, bounds, publisher=None):
+    if bounds is None and publisher is None:
         return records
-    start, end = bounds
-    return [record for record in records if start <= record["date"] < end]
+    return [record for record in records
+            if (bounds is None or bounds[0] <= record["date"] < bounds[1])
+            and (publisher is None or record.get("publisher") == publisher)]
 
 
 def load_records(path):
@@ -190,19 +207,29 @@ class ReportSearch:
         self.score_threshold = score_threshold
         self.records = records
 
-    def search(self, question):
-        bounds = issue_date_range(question)
+    def dense_hits(self, question, bounds, limit, *, scope_question=None):
         query = {"query": self.embedder.encode([question], "query")[0],
-                 "limit": max(20, self.top_k), "with_payload": True,
+                 "limit": limit, "with_payload": True,
                  "score_threshold": self.score_threshold}
+        conditions = []
         if bounds:
             start, end = bounds
-            query["filter"] = {"must": [{"key": "date", "range": {"gte": start, "lt": end}}]}
+            conditions.append({"key": "date", "range": {"gte": start, "lt": end}})
+        publisher = requested_publisher(scope_question or question)
+        if publisher:
+            conditions.append({"key": "publisher", "match": {"value": publisher}})
+        if conditions:
+            query["filter"] = {"must": conditions}
         result = self.client.request(
             "POST", f"/collections/{self.alias}/points/query", query, missing_ok=True,
         )
-        hits = (result or {}).get("points", [])
-        return ranked_evidence(question, hits, issue_records(self.records, bounds), self.top_k,
+        return (result or {}).get("points", [])
+
+    def search(self, question, *, scope_question=None):
+        scope = scope_question or question
+        bounds = issue_date_range(scope)
+        hits = self.dense_hits(question, bounds, max(20, self.top_k), scope_question=scope)
+        return ranked_evidence(question, hits, issue_records(self.records, bounds, requested_publisher(scope)), self.top_k,
                                dated_issue=bounds is not None)
 
 
@@ -217,7 +244,7 @@ class LocalReportSearch:
         import numpy as np
 
         bounds = issue_date_range(question)
-        records = issue_records(self.records, bounds)
+        records = issue_records(self.records, bounds, requested_publisher(question))
         if not records:
             return Retrieval((), False)
         vector = self.embedder.encode([question], "query")[0]
@@ -229,6 +256,54 @@ class LocalReportSearch:
             if scores[index] >= self.score_threshold
         ]
         return ranked_evidence(question, hits, records, self.top_k, dated_issue=bounds is not None)
+
+
+class LiveReports:
+    def __init__(self, url=None):
+        self.client = Qdrant(url or os.getenv("QDRANT_URL") or QDRANT_URL)
+        self.hybrid_mode = os.getenv("RAG_HYBRID", "0")
+        self.rerank_on_retry = self.hybrid_mode == "retry"
+        self.embedder = None
+        self.searchers = {}
+        self.dataset_version = None
+
+    def search(self, question):
+        return self._search(question, hybrid=self.hybrid_mode == "1")
+
+    def retry(self, question, *, scope_question=None):
+        hybrid = self.hybrid_mode in ("1", "retry")
+        if scope_question is None:
+            return self._search(question, hybrid=hybrid)
+        return self._search(question, hybrid=hybrid, scope_question=scope_question)
+
+    def _search(self, question, *, hybrid, scope_question=None):
+        if self.client.request("GET", "/collections/steo", missing_ok=True) is None:
+            raise RuntimeError("Индекс STEO отсутствует.")
+        try:
+            snapshot = DATASET.stat()
+            version = (snapshot.st_ino, snapshot.st_mtime_ns, snapshot.st_size)
+        except FileNotFoundError:
+            version = None
+        if self.dataset_version != version:
+            self.searchers.clear()
+            self.dataset_version = version
+        if hybrid and version is None:
+            raise RuntimeError("Для BM25 нужен актуальный STEO JSONL.")
+        if hybrid not in self.searchers:
+            search_type = ReportSearch
+            if hybrid:
+                from .hybrid import HybridReportSearch
+
+                search_type = HybridReportSearch
+            if self.embedder is None:
+                self.embedder = E5()
+            existing = self.searchers.get(not hybrid)
+            if existing is not None:
+                records = existing.records
+            else:
+                records = load_records(DATASET) if version is not None else ()
+            self.searchers[hybrid] = search_type(self.client, self.embedder, records=records)
+        return self.searchers[hybrid].search(question, scope_question=scope_question)
 
 
 def report_answer(question, reports):

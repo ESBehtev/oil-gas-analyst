@@ -9,15 +9,23 @@ from statistics import mean, quantiles
 
 
 DATASET = Path(__file__).resolve().parents[1] / "data/brent_monthly.csv"
+RUNTIME_DATASET = DATASET.parent / "index/steo/brent_monthly_live.csv"
 SOURCE = "https://fred.stlouisfed.org/series/MCOILBRENTEU"
 HORIZONS = 3
 MIN_HISTORY = 60
 HOLDOUT = 36
+VOLATILITY_WINDOWS = (6, 9, 12, 18, 24)
+INTERVAL_WARMUP = 60
+INTERVAL_DESCRIPTION = "90% по эмпирическим ошибкам с поправкой на недавнюю волатильность"
 
 
 def shift_month(month, offset):
     year, index = divmod(month.year * 12 + month.month - 1 + offset, 12)
     return date(year, index + 1, 1)
+
+
+def active_dataset():
+    return RUNTIME_DATASET if RUNTIME_DATASET.is_file() else DATASET
 
 
 def load_series(path):
@@ -33,6 +41,22 @@ def load_series(path):
             months.append(month)
             prices.append(price)
     return months, prices
+
+
+class StaleForecastData(ValueError):
+    """The latest complete monthly observation is missing."""
+
+
+def require_fresh_series(months, *, today=None):
+    if not months:
+        raise StaleForecastData("Месячный ряд Brent пуст.")
+    current_month = (today or date.today()).replace(day=1)
+    if shift_month(months[-1], 1) != current_month:
+        raise StaleForecastData(
+            f"Для актуального прогноза Brent нужен полный ряд по предыдущий месяц. "
+            f"Последний месяц данных: {months[-1]:%Y-%m}. "
+            f"Для исторического расчёта укажите дату среза, например {months[-1].isoformat()}."
+        )
 
 
 def naive(prices):
@@ -62,43 +86,116 @@ def arima_110(prices):
 METHODS = {"naive": naive, "holt": holt, "arima_110": arima_110}
 
 
-def backtest(prices):
+def volatility_scale(prices, cutoff, window):
+    start = cutoff - window
+    return max(1.0, mean(abs(prices[i] - prices[i - 1]) for i in range(start, cutoff)))
+
+
+def interval_offsets(errors):
+    bounds = quantiles(errors, n=20, method="inclusive")
+    return bounds[0], bounds[-1]
+
+
+def interval_score(error, low, high):
+    return high - low + 20 * max(low - error, error - high, 0)
+
+
+def choose_volatility_window(calibration, selected, scales):
+    """Choose one window using only rolling validation within calibration."""
+    if len(calibration[selected[0]][0]) <= INTERVAL_WARMUP:
+        return 12
+    scores = {}
+    for window, scale in scales.items():
+        horizon_scores = []
+        for index, name in enumerate(selected):
+            errors = calibration[name][index]
+            normalized = [error / scale[cutoff] for cutoff, error in errors]
+            validation = []
+            for position in range(INTERVAL_WARMUP, len(errors)):
+                cutoff, error = errors[position]
+                # The last index target months have yet to be observed at this origin.
+                low, high = interval_offsets(normalized[:position - index])
+                validation.append(interval_score(error, low * scale[cutoff], high * scale[cutoff]))
+            horizon_scores.append(mean(validation))
+        scores[window] = horizon_scores
+
+    baseline = scores[12]
+    if not any(baseline):
+        return 12
+    return min(scores, key=lambda window: mean(
+        score / reference for score, reference in zip(scores[window], baseline) if reference > 0
+    ))
+
+
+def backtest(prices, *, adaptive_intervals=True):
     split = len(prices) - HOLDOUT
     if split < MIN_HISTORY + HORIZONS + 20:
         raise ValueError("Недостаточно месячных наблюдений для калибровки и отложенной проверки.")
 
-    metrics, intervals, calibration_mae = {}, {}, {}
+    calibration, holdout = {}, {}
     for name, predict in METHODS.items():
-        calibration = [[] for _ in range(HORIZONS)]
-        holdout = [[] for _ in range(HORIZONS)]
+        calibration[name] = [[] for _ in range(HORIZONS)]
+        holdout[name] = [[] for _ in range(HORIZONS)]
         for cutoff in range(MIN_HISTORY, len(prices) - HORIZONS + 1):
             # Skip mixed origins whose target months cross the calibration/holdout boundary.
             if cutoff < split < cutoff + HORIZONS:
                 continue
-            errors = calibration if cutoff < split else holdout
+            errors = calibration[name] if cutoff < split else holdout[name]
             for index, prediction in enumerate(predict(prices[:cutoff])):
-                errors[index].append(prices[cutoff + index] - prediction)
+                errors[index].append((cutoff, prices[cutoff + index] - prediction))
 
-        calibration_mae[name] = mean(abs(error) for horizon in calibration for error in horizon)
-        bounds = [quantiles(errors, n=20, method="inclusive") for errors in calibration]
-        intervals[name] = [(values[0], values[-1]) for values in bounds]
-        metrics[name] = []
-        for horizon, (errors, (low, high)) in enumerate(zip(holdout, intervals[name]), 1):
+    calibration_mae = {
+        name: [mean(abs(error) for _, error in errors) for errors in horizons]
+        for name, horizons in calibration.items()
+    }
+    selected = [min(METHODS, key=lambda name: calibration_mae[name][index])
+                for index in range(HORIZONS)]
+
+    cutoffs = range(MIN_HISTORY, len(prices) + 1)
+    if adaptive_intervals:
+        scales = {window: {cutoff: volatility_scale(prices, cutoff, window) for cutoff in cutoffs}
+                  for window in VOLATILITY_WINDOWS}
+        window = choose_volatility_window(calibration, selected, scales)
+        scale = scales[window]
+    else:
+        window = 0
+        scale = dict.fromkeys(cutoffs, 1.0)
+
+    metrics, intervals = {}, {}
+    for name, horizons in calibration.items():
+        metrics[name], intervals[name] = [], []
+        for index, errors in enumerate(horizons):
+            low, high = interval_offsets([error / scale[cutoff] for cutoff, error in errors])
+            intervals[name].append((low * scale[len(prices)], high * scale[len(prices)]))
+            observed = holdout[name][index]
             metrics[name].append({
-                "horizon_months": horizon,
-                "origins": len(errors),
-                "mae": round(mean(map(abs, errors)), 2),
-                "coverage_90": round(mean(low <= error <= high for error in errors), 3),
-                "interval_width": round(high - low, 2),
+                "horizon_months": index + 1,
+                "origins": len(observed),
+                "mae": round(mean(abs(error) for _, error in observed), 2),
+                "coverage_90": round(mean(
+                    low * scale[cutoff] <= error <= high * scale[cutoff] for cutoff, error in observed
+                ), 3),
+                "interval_width": round(mean((high - low) * scale[cutoff] for cutoff, _ in observed), 2),
+                "interval_score_90": round(mean(
+                    interval_score(error, low * scale[cutoff], high * scale[cutoff])
+                    for cutoff, error in observed
+                ), 2),
+                "volatility_window_months": window,
             })
 
-    selected = min(METHODS, key=calibration_mae.__getitem__)
-    return selected, intervals[selected], metrics
+    return selected, [intervals[name][index] for index, name in enumerate(selected)], metrics
+
+
+def selected_points(prices, methods, bounds):
+    predictions = {name: METHODS[name](prices) for name in set(methods)}
+    for index, (name, (low, high)) in enumerate(zip(methods, bounds, strict=True)):
+        yield index + 1, name, predictions[name][index], low, high
+
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=DATASET)
+    parser.add_argument("--dataset", type=Path, default=active_dataset())
     parser.add_argument("--as-of", type=date.fromisoformat, help="Последний доступный месяц, YYYY-MM-01.")
     args = parser.parse_args()
     try:
@@ -108,24 +205,27 @@ def main():
                 raise ValueError("Месяц среза отсутствует в CSV.")
             count = months.index(args.as_of) + 1
             months, prices = months[:count], prices[:count]
+        else:
+            require_fresh_series(months)
         selected, bounds, metrics = backtest(prices)
     except (OSError, KeyError, ValueError) as error:
         parser.error(str(error))
 
     points = []
-    for horizon, (prediction, (low, high)) in enumerate(zip(METHODS[selected](prices), bounds), 1):
+    for horizon, method, prediction, low, high in selected_points(prices, selected, bounds):
         points.append({"month": shift_month(months[-1], horizon).isoformat(),
-                       "value": round(prediction, 2), "lower_90": round(prediction + low, 2),
+                       "method": method, "value": round(prediction, 2), "lower_90": round(prediction + low, 2),
                        "upper_90": round(prediction + high, 2)})
     print(json.dumps({
         "benchmark": "Brent spot",
+        "historical": args.as_of is not None,
         "unit": "USD/bbl",
         "source": SOURCE,
         "history_start": months[0].isoformat(),
         "as_of_month": months[-1].isoformat(),
         "holdout_start": months[-HOLDOUT].isoformat(),
-        "method": selected,
-        "interval": "90% по эмпирическим квантилям ошибок калибровки",
+        "method": selected[0] if len(set(selected)) == 1 else "by_horizon",
+        "interval": INTERVAL_DESCRIPTION,
         "forecast": points,
         "backtest": metrics,
     }, ensure_ascii=False, indent=2))

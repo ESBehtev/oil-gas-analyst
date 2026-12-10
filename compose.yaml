@@ -9,11 +9,15 @@ services:
         required: false
     volumes:
       - ./data/index/steo:/app/data/index/steo:ro
+      - ./data/reports:/app/data/reports:ro
       - analyst_model_cache:/home/analyst/.cache/huggingface
     ports:
       - "127.0.0.1:${STREAMLIT_SERVER_PORT:-8501}:${STREAMLIT_SERVER_PORT:-8501}"
     environment:
       STREAMLIT_SERVER_PORT: ${STREAMLIT_SERVER_PORT:-8501}
+      RAG_TABLE_AGENT: ${RAG_TABLE_AGENT:-0}
+      RAG_AGENTIC: ${RAG_AGENTIC:-0}
+      RAG_HYBRID: ${RAG_HYBRID:-0}
       QDRANT_URL: http://qdrant:6333
       LANGFUSE_BASE_URL: ${LANGFUSE_DOCKER_BASE_URL:-http://langfuse-web:3000}
       STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
@@ -29,10 +33,16 @@ services:
       - path: .env
         required: false
     environment:
+      OUROBOROS_REVIEW_QUEUE: ${OUROBOROS_REVIEW_QUEUE:-}
+      RAG_TABLE_AGENT: ${RAG_TABLE_AGENT:-0}
+      RAG_AGENTIC: ${RAG_AGENTIC:-0}
+      RAG_HYBRID: ${RAG_HYBRID:-0}
       QDRANT_URL: http://qdrant:6333
       LANGFUSE_BASE_URL: ${LANGFUSE_DOCKER_BASE_URL:-http://langfuse-web:3000}
     volumes:
       - ./data/index/steo:/app/data/index/steo:ro
+      - ./data/reports:/app/data/reports:ro
+      - ./.local/ouroboros-review-queue:/app/review-queue
       - analyst_model_cache:/home/analyst/.cache/huggingface
 
   ouroboros-billing:
@@ -72,6 +82,8 @@ services:
       HOME: /tmp
       OMP_NUM_THREADS: "4"
       TOKENIZERS_PARALLELISM: "false"
+      CORPUS_INCLUDE_OPEC: "${CORPUS_INCLUDE_OPEC:-0}"
+      CORPUS_INCLUDE_IEA: "${CORPUS_INCLUDE_IEA:-0}"
       CORPUS_REFRESH_SECONDS: "${CORPUS_REFRESH_SECONDS:-86400}"
     volumes:
       - ./data:/app/data
@@ -81,7 +93,11 @@ services:
       - -c
       - |
         while true; do
-          python -m scripts.refresh_reports --qdrant-url http://qdrant:6333
+          python -m scripts.refresh_brent || true
+          set --
+          if [ "$$CORPUS_INCLUDE_OPEC" = 1 ]; then set -- "$$@" --include-opec; fi
+          if [ "$$CORPUS_INCLUDE_IEA" = 1 ]; then set -- "$$@" --include-iea; fi
+          python -m scripts.refresh_reports --qdrant-url http://qdrant:6333 "$$@"
           result=$$?
           if [ "$$result" -eq 0 ]; then
             sleep "$$CORPUS_REFRESH_SECONDS"

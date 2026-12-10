@@ -1,8 +1,8 @@
 import unittest
 from datetime import date
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from analyst.web import BRENT_SERIES, EnergyWebSearch, EIA_FEED
+from analyst.web import BRENT_SERIES, EnergyWebSearch, EIA_FEED, tavily_search
 
 
 CSV = b"observation_date,DCOILBRENTEU\n2026-12-01,98.28\n2026-12-05,\n2026-12-12,999\n"
@@ -21,7 +21,7 @@ RSS = b"""<rss><channel>
 class WebTests(unittest.TestCase):
     def test_price_preserves_last_observation_and_marks_it_stale(self):
         fetch = Mock(return_value=CSV)
-        search = EnergyWebSearch(fetch, today=lambda: date(2026, 12, 9))
+        search = EnergyWebSearch(fetch, today=lambda: date(2026, 12, 9), search_key="")
         result = search.search("Сколько сейчас стоит Brent?")
         self.assertFalse(result.sufficient)
         self.assertEqual(len(result.items), 1)
@@ -39,10 +39,27 @@ class WebTests(unittest.TestCase):
 
     def test_news_filters_by_topic_age_and_publisher(self):
         fetch = Mock(return_value=RSS)
-        search = EnergyWebSearch(fetch, today=lambda: date(2026, 12, 9))
+        search = EnergyWebSearch(fetch, today=lambda: date(2026, 12, 9), search_key="")
         result = search.search("Какие новости про ВИЭ?")
         self.assertTrue(result.sufficient)
         self.assertEqual([item.locator for item in result.items], ["https://www.eia.gov/news"])
         self.assertEqual(result.items[0].date, "2026-12-08")
         fetch.assert_called_once_with(EIA_FEED)
         self.assertFalse(search.search("Какие новости про ОПЕК?").sufficient)
+
+    @patch("httpx.post")
+    def test_tavily_requires_allowed_domain_and_recent_publication(self, post):
+        row = {"title": "Oil news", "content": "Summary", "published_date": "2026-12-08"}
+        post.return_value.json.return_value = {"results": [
+            {**row, "url": "https://eia.gov.example.com/article"},
+            {**row, "url": "https://www.iea.org/article", "published_date": "2026-09-10"},
+            {**row, "url": "https://www.reuters.com/article", "published_date": "2026-12-12"},
+            {**row, "url": "https://www.eia.gov/article"},
+            {**row, "url": "https://www.iea.org/report", "published_date": "Fri, 04 Dec 2026 09:00:00 GMT"},
+        ]}
+        result = tavily_search("test-key", "oil markets", date(2026, 12, 10))
+        self.assertTrue(result.sufficient)
+        self.assertEqual([item.locator for item in result.items], ["https://www.eia.gov/article", "https://www.iea.org/report"])
+        self.assertEqual(result.items[1].date, "2026-12-04")
+        self.assertEqual(post.call_args.kwargs["json"]["search_depth"], "basic")
+        self.assertFalse(post.call_args.kwargs["json"]["auto_parameters"])
