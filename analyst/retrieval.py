@@ -20,6 +20,22 @@ PRICE_VALUE = re.compile(r"\$\s*\d+(?:\.\d+)?\s*(?:/b(?:bl)?\b|per barrel\b)", r
 SOURCE_NOTE = re.compile(r"\b(?:are from|as reported by|via EIA|source:)\b", re.IGNORECASE)
 ISSUE_TOPICS = (
     (
+        re.compile(r"добыч\w*\s+нефт\w*|предложени\w*\s+нефт\w*|\boil (?:supply|production)\b", re.I),
+        re.compile(r"\b(?:world|global) oil (?:supply|production)\b", re.I),
+        ((re.compile(r"миров\w*|глобальн\w*|\b(?:world|global)\b", re.I),
+          re.compile(r"\b(?:world|global) oil (?:supply|production)\b", re.I)),),
+    ),
+    (
+        re.compile(r"спрос\w*\s+на\s+нефть|\boil demand\b", re.I),
+        re.compile(r"\b(?:world|global) oil demand\b", re.I),
+        (
+            (re.compile(r"миров\w*|глобальн\w*|\b(?:world|global)\b", re.I),
+             re.compile(r"\b(?:world|global) oil demand\b", re.I)),
+            (re.compile(r"прогноз|прогнозиров|оценк\w*|\bforecast", re.I),
+             re.compile(r"\bforecast\b.{0,200}\b20\d{2}\b|\b20\d{2}\b.{0,200}\bforecast\b", re.I)),
+        ),
+    ),
+    (
         re.compile(r"\b(?:спг|lng)\b|сжиж\w*\s+природн\w*\s+газ", re.I),
         re.compile(r"\b(?:lng|liquefied natural gas)\b", re.I),
         (
@@ -50,7 +66,7 @@ MONTH_ADJECTIVE = "|".join(
     for stem in MONTH_STEMS
 )
 ISSUE_MONTH = re.compile(
-    rf"\b(?:(?:выпуск\w*|отч[её]т\w*(?:\s+(?:опек|opec|мэа|iea|eia))?|steo|momr|omr)\s+(?:за|от)\s+"
+    rf"\b(?:(?:выпуск\w*|(?:отч[её]т|обзор)\w*(?:\s+(?:опек|opec|мэа|iea|eia))?|steo|momr|omr)\s+(?:за|от)\s+"
     rf"|(?:опубликовал\w*|опубликован\w*|вышел|вышла|вышло)\s+в\s+)"
     rf"(?P<month>{MONTH_NAME})\s+(?P<year>[1-9]\d{{3}})\b"
     rf"|\b(?P<adjective>{MONTH_ADJECTIVE})(?:ь?ск)(?:ий|ом|ого|ому|им)\s+"
@@ -77,26 +93,31 @@ def issue_date_range(question):
 
 
 PUBLISHERS = (
-    (r"\bsteo\b|\bshort-term energy outlook\b|\bотч[её]т\w* eia\b",
+    (r"\bsteo\b|\bshort-term energy outlook\b|\beia\b",
      "U.S. Energy Information Administration"),
-    (r"\bmomr\b|\bотч[её]т\w* (?:опек|opec)\b",
+    (r"\bmomr\b|\b(?:опек|opec)\b",
      "Organization of the Petroleum Exporting Countries"),
-    (r"\bomr\b|\bотч[её]т\w* (?:мэа|iea)\b",
+    (r"\bomr\b|\b(?:мэа|iea)\b",
      "International Energy Agency"),
 )
 
 
+def requested_publishers(question):
+    return tuple(publisher for pattern, publisher in PUBLISHERS if re.search(pattern, question, re.I))
+
+
 def requested_publisher(question):
-    publishers = [publisher for pattern, publisher in PUBLISHERS if re.search(pattern, question, re.I)]
+    publishers = requested_publishers(question)
     return publishers[0] if len(publishers) == 1 else None
 
 
 def issue_records(records, bounds, publisher=None):
     if bounds is None and publisher is None:
         return records
+    publishers = (publisher,) if isinstance(publisher, str) else publisher
     return [record for record in records
             if (bounds is None or bounds[0] <= record["date"] < bounds[1])
-            and (publisher is None or record.get("publisher") == publisher)]
+            and (not publishers or record.get("publisher") in publishers)]
 
 
 def load_records(path):
@@ -219,9 +240,10 @@ class ReportSearch:
         if bounds:
             start, end = bounds
             conditions.append({"key": "date", "range": {"gte": start, "lt": end}})
-        publisher = requested_publisher(scope_question or question)
-        if publisher:
-            conditions.append({"key": "publisher", "match": {"value": publisher}})
+        publishers = requested_publishers(scope_question or question)
+        if publishers:
+            match = {"value": publishers[0]} if len(publishers) == 1 else {"any": list(publishers)}
+            conditions.append({"key": "publisher", "match": match})
         if conditions:
             query["filter"] = {"must": conditions}
         result = self.client.request(
@@ -233,7 +255,7 @@ class ReportSearch:
         scope = scope_question or question
         bounds = issue_date_range(scope)
         hits = self.dense_hits(question, bounds, max(20, self.top_k), scope_question=scope)
-        return ranked_evidence(question, hits, issue_records(self.records, bounds, requested_publisher(scope)), self.top_k,
+        return ranked_evidence(question, hits, issue_records(self.records, bounds, requested_publishers(scope)), self.top_k,
                                dated_issue=bounds is not None)
 
 
@@ -248,7 +270,7 @@ class LocalReportSearch:
         import numpy as np
 
         bounds = issue_date_range(question)
-        records = issue_records(self.records, bounds, requested_publisher(question))
+        records = issue_records(self.records, bounds, requested_publishers(question))
         if not records:
             return Retrieval((), False)
         vector = self.embedder.encode([question], "query")[0]

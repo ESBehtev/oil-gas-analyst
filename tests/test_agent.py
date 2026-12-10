@@ -93,7 +93,7 @@ class AgentTests(unittest.TestCase):
 
     def test_supply_scenario_rejects_missing_or_mismatched_assumptions(self):
         graph = build_agent(self.reports)
-        missing = run_agent("Спрогнозируй Brent при сокращении добычи на 1 млн баррелей в сутки", graph)
+        missing = run_agent("Спрогнозируй Brent при сокращении добычи", graph)
         self.assertIsNone(missing.forecast)
         self.assertIn("укажите", missing.message)
         wrong_period = run_agent("Спрогнозируй Brent на 1 месяц по состоянию на 2025-12-01 при "
@@ -101,6 +101,16 @@ class AgentTests(unittest.TestCase):
                                  "100 млн баррелей в сутки за 2025-11; суммарная эластичность 0,1–0,2", graph)
         self.assertIsNone(wrong_period.forecast)
         self.assertIn("совпадать", wrong_period.message)
+
+    def test_supply_scenario_autofills_and_labels_sources(self):
+        base = {"benchmark": "Brent", "method": "naive", "as_of": "2026-11-01", "unit": "USD/bbl",
+                "source": "https://example.org", "points": [{"month": "2026-12-01", "value": 80, "lower": 70, "upper": 90}]}
+        with patch("analyst.agent.calculate_brent", return_value=base), patch("analyst.agent.current_world_crude_supply", return_value=100):
+            answer = run_agent("Спрогнозируй Brent при сокращении добычи на 1 млн баррелей в сутки", build_agent(self.reports))
+        self.assertTrue(answer.forecast["scenario"]["automatic"])
+        self.assertIn("две иллюстративные калибровки", answer.message)
+        self.assertIn("eia.gov", answer.message)
+        self.assertEqual(offline_route("Что будет с Brent, если добыча сократится на 1 млн баррелей в день?").intent, "forecast")
 
     def test_supply_scenario_rejects_invalid_and_large_shocks(self):
         points = [{"month": "2026-01-01", "value": 80}]

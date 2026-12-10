@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from .contracts import Evidence
-from .retrieval import DATASET, ISSUE_MONTH, issue_date_range, requested_publisher
+from .retrieval import DATASET, ISSUE_MONTH, issue_date_range, requested_publishers
 from .steo_tables import table_chunks
 
 
@@ -52,8 +52,8 @@ class TableFact:
 
 
 def annual_table_fact(question, client, reports_dir: Path = REPORTS):
-    publisher = requested_publisher(question)
-    if publisher and publisher != "U.S. Energy Information Administration":
+    publishers = requested_publishers(question)
+    if publishers and publishers != ("U.S. Energy Information Administration",):
         return None
     bounds = issue_date_range(question)
     if not bounds:

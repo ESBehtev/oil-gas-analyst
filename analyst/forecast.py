@@ -1,11 +1,15 @@
 """Offline Brent forecasts and expanding-window backtesting."""
 import argparse
 import csv
+import io
 from datetime import date
 import json
 import math
 from pathlib import Path
 from statistics import mean, quantiles
+from urllib.request import urlopen
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 
 DATASET = Path(__file__).resolve().parents[1] / "data/brent_monthly.csv"
@@ -17,6 +21,51 @@ HOLDOUT = 36
 VOLATILITY_WINDOWS = (6, 9, 12, 18, 24)
 INTERVAL_WARMUP = 60
 INTERVAL_DESCRIPTION = "90% по эмпирическим ошибкам с поправкой на недавнюю волатильность"
+SUPPLY_SOURCE = "https://www.eia.gov/outlooks/steo/xls/STEO_m.xlsx"
+ELASTICITY_SOURCE = "https://www.federalreserve.gov/econresdata/ifdp/2016/files/ifdp1173.pdf"
+
+
+def current_world_crude_supply(month, *, opener=urlopen, today=None):
+    """Use current EIA vintage only for a recent historical month, never a past backtest."""
+    now = today or date.today()
+    if month != shift_month(now.replace(day=1), -1):
+        raise ValueError("Автоматическая база доступна только для предыдущего полного месяца; историческую базу укажите вручную.")
+    with opener(SUPPLY_SOURCE, timeout=15) as response:
+        data = response.read(8 * 1024 * 1024 + 1)
+    if len(data) > 8 * 1024 * 1024:
+        raise ValueError("Файл EIA превышает допустимый размер.")
+    with ZipFile(io.BytesIO(data)) as book:
+        strings = ["".join(item.itertext()) for item in ElementTree.fromstring(book.read("xl/sharedStrings.xml"))]
+        sheets = ElementTree.fromstring(book.read("xl/workbook.xml"))
+        relations = {r.get("Id"): r.get("Target") for r in ElementTree.fromstring(book.read("xl/_rels/workbook.xml.rels"))}
+        def sheet(name):
+            node = next(s for s in sheets.findall(".//{*}sheet") if s.get("name") == name)
+            target = relations[next(v for k, v in node.attrib.items() if k.endswith("}id"))]
+            path = target.lstrip("/") if target.startswith("/") else "xl/" + target
+            return {c.get("r"): strings[int(v.text)] if c.get("t") == "s" else v.text
+                    for c in ElementTree.fromstring(book.read(path)).findall(".//{*}c")
+                    if (v := c.find("{*}v")) is not None}
+        dates = sheet("Dates")
+        historical = dates["D7"]
+        if month > date(int(historical[:4]), int(historical[4:]), 1):
+            raise ValueError("EIA ещё не относит выбранный месяц к историческим данным добычи.")
+        cells = sheet("3atab")
+        rows = [key[1:] for key, value in cells.items() if key.startswith("A") and key[1:].isdigit() and value == "copr_world"]
+        if len(rows) != 1:
+            raise ValueError("В таблице EIA не найден единственный ряд мировой добычи сырой нефти.")
+        year = None
+        for column_index in range(1, 150):
+            column, n = "", column_index
+            while n:
+                n, remainder = divmod(n - 1, 26)
+                column = chr(65 + remainder) + column
+            if cells.get(column + "3", "").isdigit():
+                year = int(cells[column + "3"])
+            if year == month.year and cells.get(column + "4") == month.strftime("%b"):
+                value = float(cells[column + rows[0]])
+                if math.isfinite(value) and value > 0:
+                    return value
+    raise ValueError("В таблице EIA нет корректной добычи за нужный месяц.")
 
 
 def shift_month(month, offset):

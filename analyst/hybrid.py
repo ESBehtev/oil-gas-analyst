@@ -7,7 +7,7 @@ from math import log1p
 import re
 
 from .contracts import Evidence, Retrieval
-from .retrieval import ReportSearch, issue_date_range, requested_publisher
+from .retrieval import ReportSearch, issue_date_range, requested_publishers
 from .telemetry import observation, update
 
 
@@ -54,7 +54,7 @@ class BM25:
         self.average_length = (sum(self.lengths) / len(records) if records else 0) or 1
 
     def search(self, question, bounds, limit, *, scope_question=None):
-        publisher = requested_publisher(scope_question or question)
+        publishers = requested_publishers(scope_question or question)
         terms = tokens(question)
         for pattern, expansion in ENERGY_TERMS:
             if re.search(pattern, question, re.I):
@@ -70,7 +70,7 @@ class BM25:
             for index, count in zip(entries, entries):
                 if bounds and not bounds[0] <= self.records[index]["date"] < bounds[1]:
                     continue
-                if publisher and self.records[index].get("publisher") != publisher:
+                if publishers and self.records[index].get("publisher") not in publishers:
                     continue
                 norm = 1.2 * (0.25 + 0.75 * self.lengths[index] / self.average_length)
                 scores[index] += weight * 2.2 * count / (count + norm)

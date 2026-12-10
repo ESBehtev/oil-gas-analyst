@@ -10,6 +10,8 @@ import re
 from time import monotonic
 from typing import Literal, TypedDict
 from uuid import uuid4
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langgraph.graph import END, START, StateGraph
@@ -17,7 +19,8 @@ from pydantic import BaseModel, Field
 
 from .contracts import Evidence, Retrieval, Search
 from .forecast import (SOURCE, StaleForecastData, active_dataset, backtest,
-                       load_series, require_fresh_series, selected_points, shift_month, supply_scenario)
+                       load_series, require_fresh_series, selected_points, shift_month, supply_scenario,
+                       current_world_crude_supply, SUPPLY_SOURCE, ELASTICITY_SOURCE)
 from .retrieval import LiveReports, issue_date_range
 from .rag_agent import TableFact, annual_table_fact
 from .telemetry import graph_step, invoke_model, observation, update
@@ -31,6 +34,9 @@ PROMPT_VERSION = sha256(PROMPT.encode()).hexdigest()[:12]
 MAX_MODEL_OUTPUT_TOKENS = 1200
 MAX_SOURCE_CHARS = 2400
 RUSSIAN_WORD = re.compile(r"[А-Яа-яЁё]{2,}")
+SHOCK_PATTERN = (r"(?:сокращени\w*\s+добыч\w*|снижени\w*\s+добыч\w*|"
+                 r"добыч\w*\s+(?:сократ\w*|сниз\w*))\s+на\s+"
+                 r"(\d+(?:[.,]\d+)?)\s*млн\s*(?:барр\w*|б)(?:\s*/\s*с|\s+в\s+сутки|\s+в\s+день)")
 
 
 
@@ -48,7 +54,7 @@ def scenario_inputs(question):
     """Parse explicitly labelled assumptions; never infer a causal coefficient."""
     number = r"(\d+(?:[.,]\d+)?)"
     patterns = (
-        r"(?:сокращени\w*|снижени\w*)\s+добыч\w*\s+на\s+" + number + r"\s*млн\s*(?:барр\w*|б)(?:\s*/\s*с|\s+в\s+сутки)",
+        SHOCK_PATTERN,
         r"базовая\s+добыча\s*[:=]?\s*" + number + r"\s*млн\s*(?:барр\w*|б)(?:\s*/\s*с|\s+в\s+сутки)\s+за\s+(\d{4}-\d{2})",
         r"суммарная\s+эластичность\s*[:=]?\s*" + number + r"\s*[-–—]\s*" + number,
     )
@@ -61,6 +67,13 @@ def scenario_inputs(question):
     number_value = lambda value: float(value.replace(",", "."))
     return (number_value(shock[1]), number_value(baseline[1]), baseline[2],
             number_value(elasticity[1]), number_value(elasticity[2]))
+
+
+def automatic_scenario_shock(question):
+    if re.search(r"базов\w*\s+добыч|эластичност|\b(?:и|или)\s+на\s+\d", question, re.I):
+        return None
+    found = re.findall(SHOCK_PATTERN, question, re.I)
+    return float(found[0].replace(",", ".")) if len(found) == 1 else None
 
 class Route(BaseModel):
     intent: Literal["outside", "research", "fresh", "forecast"]
@@ -127,6 +140,8 @@ class State(TypedDict, total=False):
 def offline_route(question):
     normalized = question.casefold()
     intent = classify(question)
+    if re.search(SHOCK_PATTERN, normalized, re.I) and re.search(r"\bbrent\b|брент", normalized):
+        intent = "forecast"
     if issue_date_range(question) or (
         intent == "forecast" and re.search(r"отч[её]т|выпуск|\beia\b|\bsteo\b", normalized)
     ):
@@ -141,7 +156,7 @@ def offline_route(question):
     as_of = re.search(r"\b\d{4}-\d{2}-\d{2}\b", normalized)
     return Route(intent=intent, benchmark=benchmark, horizon_months=months if 1 <= months <= 3 else 3,
                  as_of=date.fromisoformat(as_of[0]) if as_of else None,
-                 scenario=bool(re.search(r"если|при условии|сценари|\d+\s*%|сокращени\w*\s+добыч|снижени\w*\s+добыч", normalized) or
+                 scenario=bool(re.search(r"если|при условии|сценари|\d+\s*%|сокращени\w*\s+добыч|снижени\w*\s+добыч", normalized) or re.search(SHOCK_PATTERN, normalized) or
                                horizon and not 1 <= months <= 3))
 
 
@@ -317,6 +332,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                      re.search(r"новост|интернет|веб|актуальн|сегодня|сейчас|web|latest", question, re.I))
         if mixed:
             return {"route": Route(intent="research")}
+        if fallback.intent == "forecast" and fallback.scenario and automatic_scenario_shock(question) is not None:
+            return {"route": fallback}
         if web is not None and oil_price_question(question) and (
             re.search(r"сегодня|сейчас|текущ|последн|актуальн|\btoday\b|\blatest\b", question, re.I)
             or not re.search(r"[12]\d{3}|отч[её]т|выпуск|вчера|в прошлом", question, re.I)
@@ -353,7 +370,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
             return {"steps": ("forecast",), "status":
                     "Доступен исторический расчёт Brent на 1–3 месяца."}
         assumptions = scenario_inputs(state["question"]) if plan.scenario else None
-        if plan.scenario and assumptions is None:
+        shock_auto = automatic_scenario_shock(state["question"]) if plan.scenario and assumptions is None else None
+        if plan.scenario and assumptions is None and (shock_auto is None or plan.as_of):
             return {"steps": ("forecast",), "status":
                     "Для условного расчёта укажите сокращение добычи, базовую мировую добычу за месяц "
                     "среза и диапазон суммарной эластичности спроса и предложения. "
@@ -362,18 +380,29 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                     "суммарная эластичность 0,1–0,2. Это пример допущений, не рыночные данные."}
         try:
             result = calculate_brent(plan)
+            automatic = shock_auto is not None and assumptions is None
+            if automatic:
+                month = date.fromisoformat(result["as_of"])
+                base = round(current_world_crude_supply(month), 3)
+                assumptions = (shock_auto, base, result["as_of"][:7], 0.20, 0.26)
             if assumptions:
                 shock, baseline, period, low, high = assumptions
                 if period != result["as_of"][:7]:
                     raise ValueError("Месяц базовой добычи должен совпадать с месяцем ценового среза.")
                 result["scenario"] = {"reduction_mbd": shock, "baseline_mbd": baseline,
                                       "baseline_month": period, "elasticity_range": [low, high],
+                                      "automatic": automatic,
                                       "points": supply_scenario(result["points"], shock, baseline, low, high)}
+                if automatic:
+                    result["scenario"].update(supply_source=SUPPLY_SOURCE, elasticity_source=ELASTICITY_SOURCE)
         except StaleForecastData as error:
             return {"steps": ("forecast",), "status": str(error), "error_type": type(error).__name__}
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, BadZipFile, StopIteration, ParseError) as error:
             logger.warning("Brent forecast unavailable (%s)", type(error).__name__)
-            return {"steps": ("forecast",), "status": f"Расчёт недоступен: {error}",
+            message = f"Расчёт недоступен: {error}"
+            if shock_auto is not None:
+                message += ". При отсутствии данных EIA можно указать базовую мировую добычу и диапазон эластичности вручную."
+            return {"steps": ("forecast",), "status": message,
                     "error_type": type(error).__name__}
         return {"steps": ("forecast",), "forecast": result}
 
@@ -422,14 +451,18 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                 message = f"Расчёт среднемесячной цены Brent по данным ряда до {prediction['as_of'][:7]}."
             if prediction.get("scenario"):
                 scenario = prediction["scenario"]
-                rows = [f"{point['month'][:7]}: {point['low']:.2f}–{point['high']:.2f} USD/барр."
+                rows = [f"{point['month'][:7]}: {point['low']:.2f}–{point['high']:.2f} USD/барр"
                         for point in scenario["points"]]
                 message += ("\n\nУсловный сценарий: " + "; ".join(rows) +
                             f". Сокращение {scenario['reduction_mbd']} млн барр./сутки относительно "
                             f"базовой добычи {scenario['baseline_mbd']} млн барр./сутки "
                             f"за {scenario['baseline_month']}; суммарная эластичность "
-                            f"{scenario['elasticity_range'][0]}–{scenario['elasticity_range'][1]}. "
-                            "Допущения заданы пользователем, сокращение мировой добычи считается "
+                            f"{scenario['elasticity_range'][0]}–{scenario['elasticity_range'][1]}. " +
+                            ("База: EIA STEO, мировая добыча сырой нефти; значения эластичности 0,20 и 0,26 — "
+                             "две иллюстративные калибровки по исследованию ФРС, не границы доверительного интервала. "
+                             f"Источники: {SUPPLY_SOURCE} ; {ELASTICITY_SOURCE}. "
+                             if scenario.get("automatic") else "Допущения заданы пользователем. ") +
+                            "Сокращение мировой добычи считается "
                             "чистым шоком и постоянным на всём горизонте; "
                             "диапазон отражает только чувствительность к эластичности, не вероятность "
                             "и не проверенный причинный прогноз. Запасы и другие шоки не учтены.")
