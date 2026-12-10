@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.fetch_latest_report import ARCHIVE_URL, fetch_latest, latest_issue
+from scripts.fetch_latest_report import archive_issues, ARCHIVE_URL, fetch_latest, latest_issue
 
 
 ARCHIVE = """
@@ -56,3 +56,13 @@ class LatestReportTests(unittest.TestCase):
     def test_fails_when_archive_has_no_dated_issue(self):
         with self.assertRaisesRegex(ValueError, "No dated STEO"):
             latest_issue('<a href="archives/steo_full.pdf">Full Report</a>')
+
+    def test_reads_archive_rows_without_opening_tr(self):
+        html = """
+        <table>
+        <tr><td>June 2019</td><td>6/11/2019</td><td><a href="archives/jun19.pdf">PDF</a></td></tr>
+        <td>July 2019</td><td>7/9/2019</td><td><a href="archives/jul19.pdf">PDF</a></td></tr>
+        </table>
+        """
+        self.assertEqual(len(archive_issues(html)), 2)
+        self.assertTrue(latest_issue(html)[1].endswith("/jul19.pdf"))

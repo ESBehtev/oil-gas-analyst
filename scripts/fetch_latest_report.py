@@ -24,7 +24,9 @@ class ArchiveRows(HTMLParser):
         self.row = None
 
     def handle_starttag(self, tag, attrs):
-        if tag == "tr":
+        if tag == "tr" or (tag == "td" and self.row is None):
+            if self.row is not None:
+                self.rows.append(self.row)
             self.row = ([], [])
         if tag == "a" and self.row is not None:
             href = dict(attrs).get("href")

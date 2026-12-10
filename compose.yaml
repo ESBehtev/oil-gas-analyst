@@ -8,12 +8,44 @@ services:
       STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
   qdrant:
     image: qdrant/qdrant:v1.15.5
-    profiles: [rag]
+    profiles: [rag, corpus-sync]
     restart: unless-stopped
     ports:
       - "127.0.0.1:6333:6333"
     volumes:
       - qdrant_storage:/qdrant/storage
+
+  corpus-sync:
+    build:
+      context: .
+      target: corpus-sync
+    profiles: [corpus-sync]
+    restart: unless-stopped
+    depends_on:
+      - qdrant
+    user: "${CORPUS_UID:-1000}:${CORPUS_GID:-1000}"
+    environment:
+      HF_HOME: /model-cache
+      HOME: /tmp
+      OMP_NUM_THREADS: "4"
+      TOKENIZERS_PARALLELISM: "false"
+      CORPUS_REFRESH_SECONDS: "${CORPUS_REFRESH_SECONDS:-86400}"
+    volumes:
+      - ./data:/app/data
+      - ./data/index/steo/model-cache:/model-cache
+    command:
+      - /bin/sh
+      - -c
+      - |
+        while true; do
+          python -m scripts.refresh_reports --qdrant-url http://qdrant:6333
+          result=$$?
+          if [ "$$result" -eq 0 ]; then
+            sleep "$$CORPUS_REFRESH_SECONDS"
+          else
+            sleep 900
+          fi
+        done
 
 volumes:
   qdrant_storage:
