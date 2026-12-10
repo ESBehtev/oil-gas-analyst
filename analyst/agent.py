@@ -33,6 +33,16 @@ MAX_SOURCE_CHARS = 2400
 RUSSIAN_WORD = re.compile(r"[А-Яа-яЁё]{2,}")
 
 
+
+def split_mixed_question(question):
+    """Split an explicit report/news comparison while preserving the report issue."""
+    if not re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I):
+        return question, None
+    match = re.search(r"\s+(?:с|и|а также)\s+((?:актуальн\w*|последн\w*|свеж\w*)\s+новост\w*.*)", question, re.I)
+    if not match:
+        return question, None
+    return question[:match.start()].strip(), match.group(1).strip()
+
 class Route(BaseModel):
     intent: Literal["outside", "research", "fresh", "forecast"]
     benchmark: Literal["Brent", "WTI", "Urals"] | None = None
@@ -193,7 +203,7 @@ def build_report_agent(reports, reviewer, model_name):
     def review_reports(state):
         steps = (*state.get("steps", ()), "reports-review")
         result = state.get("retrieval", Retrieval((), False))
-        question = state["question"]
+        question, _ = split_mixed_question(state["question"])
         pinned_issue = issue_date_range(question)
         items = result.items
         if pinned_issue:
@@ -335,7 +345,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
         if not current.sufficient:
             current = Retrieval((), False)
         try:
-            result = web.search(state["question"])
+            _, web_question = split_mixed_question(state["question"])
+            result = web.search(web_question or state["question"])
         except (OSError, RuntimeError, ValueError) as error:
             logger.warning("Web search unavailable (%s)", type(error).__name__)
             return {"steps": steps, "web_status": "Веб-поиск недоступен.",
@@ -423,8 +434,11 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                     logger.warning("Model synthesis unavailable (%s)", type(error).__name__)
         else:
             message = state.get("status", "Подтверждённых данных недостаточно.")
-        if intent == "research" and "web" in steps and state.get("web_status"):
-            message += "\n\n" + state["web_status"]
+        if intent == "research" and "web" in steps:
+            if state.get("status") and result.sufficient and any(item.kind == "web" for item in result.items):
+                message += "\n\n" + state["status"]
+            if state.get("web_status"):
+                message += "\n\n" + state["web_status"]
         evidence = result.items
         if reviewer is not None and intent == "research" and not result.sufficient:
             evidence = ()

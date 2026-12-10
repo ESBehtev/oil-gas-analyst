@@ -130,6 +130,25 @@ class AgentTests(unittest.TestCase):
         with patch.dict("os.environ", {"RAG_AGENTIC": "1"}):
             return build_agent(self.reports, model), writer
 
+    def test_mixed_review_checks_report_part_and_keeps_partial_answer(self):
+        report = Evidence("report", "OPEC", "2025-03-12", "report.pdf#page=42", "Demand rose 1.4 mb/d")
+        self.reports.search.return_value = Retrieval((report,), True)
+        model, web = Mock(), Mock()
+        planner, writer, reviewer = Mock(), Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer, reviewer]
+        reviewer.invoke.return_value = EvidenceReview(decision="sufficient", sources=[1], search_terms="")
+        writer.invoke.return_value = Synthesis(findings=[{"text": "Прогноз роста спроса — 1,4 млн баррелей в сутки.", "sources": [1]}])
+        web.search.return_value = Retrieval((), False)
+        with patch.dict("os.environ", {"RAG_AGENTIC": "1"}):
+            graph = build_agent(self.reports, model, web)
+        answer = run_agent("Сравни прогноз спроса из OPEC MOMR за март 2025 года с актуальными новостями о спросе на нефть", graph)
+        self.assertIn("1,4", answer.message)
+        self.assertIn("Веб-поиск не подтвердил", answer.message)
+        self.assertEqual(answer.evidence, (report,))
+        web.search.assert_called_once_with("актуальными новостями о спросе на нефть")
+        payload = reviewer.invoke.call_args.args[0][-1][1]
+        self.assertNotIn("актуальными новостями", payload)
+
     def test_agentic_search_retries_once_and_uses_verified_pages(self):
         relevant = Evidence("report", "STEO", "2024-01-09", "eia.pdf#page=7", "Brent: $82.")
         self.reports.search.side_effect = [Retrieval((self.item,), True), Retrieval((relevant,), True)]
