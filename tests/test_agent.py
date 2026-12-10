@@ -161,6 +161,7 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.reports.search.call_args.args[0], question + " Brent spot price")
         self.assertEqual(result.steps, ("reports", "reports-review", "reports-retry", "reports-review"))
         self.assertEqual(result.evidence, (relevant,))
+        self.assertNotIn("недостаточно", result.message)
         writer.invoke.assert_called_once()
 
     def test_agentic_search_does_not_synthesize_from_unverified_pages(self):

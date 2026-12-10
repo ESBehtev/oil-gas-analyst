@@ -226,7 +226,7 @@ def build_report_agent(reports, reviewer, model_name):
         if (verdict and verdict.decision == "sufficient" and verdict.sources
                 and all(1 <= i <= len(items) for i in verdict.sources)):
             supported = tuple(items[i - 1] for i in sorted(set(verdict.sources)))
-            return {"steps": steps, "retrieval": Retrieval(supported, True), "retry_query": ""}
+            return {"steps": steps, "retrieval": Retrieval(supported, True), "retry_query": "", "status": ""}
 
         terms = verdict.search_terms.strip() if verdict and verdict.decision == "insufficient" else ""
         retry_query = ""
