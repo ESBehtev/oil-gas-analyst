@@ -1,6 +1,6 @@
 """LangGraph agent over the report index and historical Brent model."""
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from hashlib import sha256
 import json
 import logging
@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from .contracts import Evidence, Retrieval, Search
 from .forecast import (SOURCE, StaleForecastData, active_dataset, backtest,
-                       load_series, require_fresh_series, selected_points, shift_month)
+                       load_series, require_fresh_series, selected_points, shift_month, supply_scenario)
 from .retrieval import LiveReports, issue_date_range
 from .rag_agent import TableFact, annual_table_fact
 from .telemetry import graph_step, invoke_model, observation, update
@@ -38,10 +38,29 @@ def split_mixed_question(question):
     """Split an explicit report/news comparison while preserving the report issue."""
     if not re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I):
         return question, None
-    match = re.search(r"\s+(?:с|и|а также)\s+((?:актуальн\w*|последн\w*|свеж\w*)\s+новост\w*.*)", question, re.I)
+    match = re.search(r"\s+(?:с|и|а также)\s+((?:(?:актуальн\w*|последн\w*|свеж\w*)\s+новост\w*|(?:цен\w*|котиров\w*)\s+(?:на\s+)?(?:brent|брент)\s+(?:сейчас|сегодня)|(?:данн\w*|информаци\w*)\s+(?:из\s+)?(?:интернет\w*|веб\w*)).*)", question, re.I)
     if not match:
         return question, None
     return question[:match.start()].strip(), match.group(1).strip()
+
+
+def scenario_inputs(question):
+    """Parse explicitly labelled assumptions; never infer a causal coefficient."""
+    number = r"(\d+(?:[.,]\d+)?)"
+    patterns = (
+        r"(?:сокращени\w*|снижени\w*)\s+добыч\w*\s+на\s+" + number + r"\s*млн\s*(?:барр\w*|б)(?:\s*/\s*с|\s+в\s+сутки)",
+        r"базовая\s+добыча\s*[:=]?\s*" + number + r"\s*млн\s*(?:барр\w*|б)(?:\s*/\s*с|\s+в\s+сутки)\s+за\s+(\d{4}-\d{2})",
+        r"суммарная\s+эластичность\s*[:=]?\s*" + number + r"\s*[-–—]\s*" + number,
+    )
+    matches = [list(re.finditer(pattern, question, re.I)) for pattern in patterns]
+    if any(len(group) != 1 for group in matches):
+        return None
+    shock, baseline, elasticity = (group[0] for group in matches)
+    if re.search(r"\s+(?:и|или)\s+на\s+\d+(?:[.,]\d+)?\s*млн", question[shock.end():], re.I):
+        return None
+    number_value = lambda value: float(value.replace(",", "."))
+    return (number_value(shock[1]), number_value(baseline[1]), baseline[2],
+            number_value(elasticity[1]), number_value(elasticity[2]))
 
 class Route(BaseModel):
     intent: Literal["outside", "research", "fresh", "forecast"]
@@ -122,7 +141,7 @@ def offline_route(question):
     as_of = re.search(r"\b\d{4}-\d{2}-\d{2}\b", normalized)
     return Route(intent=intent, benchmark=benchmark, horizon_months=months if 1 <= months <= 3 else 3,
                  as_of=date.fromisoformat(as_of[0]) if as_of else None,
-                 scenario=bool(re.search(r"если|при условии|сценари|\d+\s*%", normalized) or
+                 scenario=bool(re.search(r"если|при условии|сценари|\d+\s*%|сокращени\w*\s+добыч|снижени\w*\s+добыч", normalized) or
                                horizon and not 1 <= months <= 3))
 
 
@@ -294,15 +313,15 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     def route(state):
         question = state["question"]
         fallback = offline_route(question)
+        mixed = bool(re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I) and
+                     re.search(r"новост|интернет|веб|актуальн|сегодня|сейчас|web|latest", question, re.I))
+        if mixed:
+            return {"route": Route(intent="research")}
         if web is not None and oil_price_question(question) and (
             re.search(r"сегодня|сейчас|текущ|последн|актуальн|\btoday\b|\blatest\b", question, re.I)
             or not re.search(r"[12]\d{3}|отч[её]т|выпуск|вчера|в прошлом", question, re.I)
         ) and not issue_date_range(question):
             return {"route": Route(intent="fresh")}
-        mixed = bool(re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I) and
-                     re.search(r"новост|интернет|веб|актуальн|сегодня|сейчас|web|latest", question, re.I))
-        if mixed:
-            return {"route": Route(intent="research")}
         if planner is None:
             return {"route": fallback}
         try:
@@ -317,6 +336,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
             if plan is not None:
                 if plan.intent == "forecast" and fallback.scenario:
                     plan.scenario = True
+                    if plan.benchmark is None:
+                        plan.benchmark = fallback.benchmark
                 return {"route": plan}
         except Exception as error:
             logger.warning("Model routing unavailable (%s)", type(error).__name__)
@@ -325,16 +346,34 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     @graph_step("brent-forecast")
     def forecast(state):
         plan = state["route"]
-        if plan.benchmark != "Brent" or plan.scenario:
+        requested_horizon = re.search(r"\b(\d+)\s*(?:месяц|мес\b)", state["question"], re.I)
+        if requested_horizon and not 1 <= int(requested_horizon[1]) <= 3:
+            return {"steps": ("forecast",), "status": "Доступен горизонт прогноза от 1 до 3 месяцев."}
+        if plan.benchmark != "Brent":
             return {"steps": ("forecast",), "status":
-                    "Доступен исторический расчёт Brent на 1–3 месяца без условных сценариев."}
+                    "Доступен исторический расчёт Brent на 1–3 месяца."}
+        assumptions = scenario_inputs(state["question"]) if plan.scenario else None
+        if plan.scenario and assumptions is None:
+            return {"steps": ("forecast",), "status":
+                    "Для условного расчёта укажите сокращение добычи, базовую мировую добычу за месяц "
+                    "среза и диапазон суммарной эластичности спроса и предложения. "
+                    "Пример формата: сокращение добычи на 1 млн баррелей в сутки; "
+                    "базовая добыча 100 млн баррелей в сутки за 2025-12; "
+                    "суммарная эластичность 0,1–0,2. Это пример допущений, не рыночные данные."}
         try:
             result = calculate_brent(plan)
+            if assumptions:
+                shock, baseline, period, low, high = assumptions
+                if period != result["as_of"][:7]:
+                    raise ValueError("Месяц базовой добычи должен совпадать с месяцем ценового среза.")
+                result["scenario"] = {"reduction_mbd": shock, "baseline_mbd": baseline,
+                                      "baseline_month": period, "elasticity_range": [low, high],
+                                      "points": supply_scenario(result["points"], shock, baseline, low, high)}
         except StaleForecastData as error:
             return {"steps": ("forecast",), "status": str(error), "error_type": type(error).__name__}
         except (OSError, ValueError, KeyError) as error:
             logger.warning("Brent forecast unavailable (%s)", type(error).__name__)
-            return {"steps": ("forecast",), "status": "Расчёт недоступен для этого среза ряда Brent.",
+            return {"steps": ("forecast",), "status": f"Расчёт недоступен: {error}",
                     "error_type": type(error).__name__}
         return {"steps": ("forecast",), "forecast": result}
 
@@ -381,6 +420,19 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                 message = f"Исторический расчёт Brent по данным ряда до {prediction['as_of']}."
             else:
                 message = f"Расчёт среднемесячной цены Brent по данным ряда до {prediction['as_of'][:7]}."
+            if prediction.get("scenario"):
+                scenario = prediction["scenario"]
+                rows = [f"{point['month'][:7]}: {point['low']:.2f}–{point['high']:.2f} USD/барр."
+                        for point in scenario["points"]]
+                message += ("\n\nУсловный сценарий: " + "; ".join(rows) +
+                            f". Сокращение {scenario['reduction_mbd']} млн барр./сутки относительно "
+                            f"базовой добычи {scenario['baseline_mbd']} млн барр./сутки "
+                            f"за {scenario['baseline_month']}; суммарная эластичность "
+                            f"{scenario['elasticity_range'][0]}–{scenario['elasticity_range'][1]}. "
+                            "Допущения заданы пользователем, сокращение мировой добычи считается "
+                            "чистым шоком и постоянным на всём горизонте; "
+                            "диапазон отражает только чувствительность к эластичности, не вероятность "
+                            "и не проверенный причинный прогноз. Запасы и другие шоки не учтены.")
         elif result.sufficient and result.items:
             message = "Найдены материалы по запросу."
             if writer:
@@ -389,14 +441,17 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                     russian_question = bool(RUSSIAN_WORD.search(state["question"]))
                     instructions = (
                         PROMPT + "\nСсылайся на материалы через целые идентификаторы "
-                        "в поле sources. В тексте каждого вывода не вставляй URL."
+                        "в поле sources. В тексте каждого вывода не вставляй URL. "
+                        "Текущая дата задаётся в поле current_date_utc; не определяй её самостоятельно. "
+                        "Различай цену спот и фьючерсный контракт, период средней цены и дату наблюдения."
                     )
                     if russian_question:
                         instructions += (
                             "\nВсе поля findings.text напиши по-русски. Названия отчётов, "
                             "организаций и марки нефти можно сохранить в оригинале."
                         )
-                    payload = json.dumps({"question": state["question"], "evidence": indexed},
+                    payload = json.dumps({"question": state["question"], "evidence": indexed,
+                                          "current_date_utc": datetime.now(timezone.utc).date().isoformat()},
                                          ensure_ascii=False)
                     instructions += (
                         "\nЕсли источник приводит округлённые предыдущий и новый прогноз, а также "

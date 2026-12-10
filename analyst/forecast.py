@@ -192,6 +192,27 @@ def selected_points(prices, methods, bounds):
         yield index + 1, name, predictions[name][index], low, high
 
 
+def supply_scenario(points, reduction, baseline_supply, elasticity_low, elasticity_high):
+    """Illustrative small-shock equilibrium, with user-supplied total elasticity."""
+    values = (reduction, baseline_supply, elasticity_low, elasticity_high)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("Параметры сценария должны быть конечными числами.")
+    if not 0 < reduction < baseline_supply or reduction / baseline_supply > 0.1:
+        raise ValueError("Сокращение должно быть положительным и не превышать 10% базовой добычи.")
+    if not 0 < elasticity_low <= elasticity_high <= 2:
+        raise ValueError("Укажите положительный диапазон суммарной эластичности не выше 2.")
+    for point in points:
+        if not isinstance(point, dict) or not isinstance(point.get("month"), str):
+            raise ValueError("Укажите месяц для каждой точки базового прогноза.")
+        value = point.get("value")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise ValueError("Базовая цена должна быть конечным положительным числом.")
+    return [{"month": point["month"], "baseline": point["value"],
+             "low": round(point["value"] * (1 + reduction / baseline_supply / elasticity_high), 2),
+             "high": round(point["value"] * (1 + reduction / baseline_supply / elasticity_low), 2)}
+            for point in points]
+
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
