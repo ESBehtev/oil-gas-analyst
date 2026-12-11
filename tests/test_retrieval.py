@@ -5,7 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 import unittest
 from unittest.mock import Mock, call
 
-from analyst.retrieval import LocalReportSearch, ReportSearch, issue_date_range, ranked_evidence, report_answer, price_evidence, requested_publisher
+from analyst.retrieval import LocalReportSearch, ReportSearch, issue_date_range, report_bounds, ranked_evidence, report_answer, price_evidence, requested_publisher
 from scripts.index_reports import COLLECTION_PREFIX, index_reports
 
 
@@ -19,6 +19,32 @@ CHUNK = {
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_latest_issue_uses_requested_publisher_and_respects_explicit_date(self):
+        records = [
+            {**CHUNK, "publisher": "U.S. Energy Information Administration", "date": "2024-01-09"},
+            {**CHUNK, "publisher": "U.S. Energy Information Administration", "date": "2026-11-10"},
+            {**CHUNK, "publisher": "International Energy Agency", "date": "2026-12-01"},
+        ]
+        self.assertEqual(report_bounds("Что в последнем отчёте EIA?", records), ("2026-11-01", "2026-12-01"))
+        self.assertEqual(report_bounds("Что в последнем отчёте EIA за январь 2024 года?", records),
+                         ("2024-01-01", "2024-02-01"))
+        self.assertEqual(report_bounds("Что в последнем отчёте OPEC?", records), ("9999-01-01", "9999-01-02"))
+
+    def test_latest_issue_filters_dense_and_hybrid_candidates(self):
+        from analyst.hybrid import HybridReportSearch
+        publisher = "U.S. Energy Information Administration"
+        old = {**CHUNK, "id": "old", "publisher": publisher, "text": "oil demand",
+               "date": "2024-01-09", "locator": "https://example.com/old"}
+        recent = {**old, "id": "recent", "date": "2026-11-10", "locator": "https://example.com/recent"}
+        client, embedder = Mock(), Mock()
+        client.request.return_value = {"points": []}
+        embedder.encode.return_value = [[1.0]]
+        question = "Спрос на нефть в последнем отчёте EIA oil demand"
+        search = HybridReportSearch(client, embedder, records=[old, recent], reranker=None)
+        result = search.search(question)
+        self.assertEqual([item.locator for item in result.items], [recent["locator"]])
+        self.assertIn({"key": "date", "range": {"gte": "2026-11-01", "lt": "2026-12-01"}},
+                      client.request.call_args.args[2]["filter"]["must"])
     def test_publisher_and_issue_survive_natural_word_order(self):
         opec = "Что OPEC написала о Brent в отчёте за октябрь 2025 года?"
         iea = "Что говорится о мировой добыче нефти в обзоре IEA за январь 2025 года?"

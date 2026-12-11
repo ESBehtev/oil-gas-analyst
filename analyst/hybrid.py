@@ -7,7 +7,7 @@ from math import log1p
 import re
 
 from .contracts import Evidence, Retrieval
-from .retrieval import ReportSearch, issue_date_range, requested_publishers
+from .retrieval import ReportSearch, report_bounds, requested_publishers
 from .telemetry import observation, update
 
 
@@ -101,7 +101,7 @@ class HybridReportSearch(ReportSearch):
 
     def search(self, question, *, scope_question=None):
         scope = scope_question or question
-        bounds = issue_date_range(scope)
+        bounds = report_bounds(scope, self.records)
         limit = max(CANDIDATES, self.top_k)
         with observation("report-dense") as span:
             dense = [hit["payload"] for hit in self.dense_hits(question, bounds, limit, scope_question=scope)]

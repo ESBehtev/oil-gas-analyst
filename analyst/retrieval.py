@@ -1,5 +1,6 @@
 """Semantic retrieval for published STEO reports."""
 import json
+from datetime import date
 import os
 from pathlib import Path
 import re
@@ -109,6 +110,26 @@ def requested_publishers(question):
 def requested_publisher(question):
     publishers = requested_publishers(question)
     return publishers[0] if len(publishers) == 1 else None
+
+
+def report_bounds(question, records):
+    """Resolve an explicit issue or the latest indexed issue for one publisher."""
+    explicit = issue_date_range(question)
+    if explicit:
+        return explicit
+    if not (re.search(r"последн\w*|свеж\w*|новейш\w*|\blatest\b", question, re.I)
+            and re.search(r"отч[её]т|обзор|выпуск|\b(?:steo|momr|omr)\b", question, re.I)):
+        return None
+    publisher = requested_publisher(question)
+    if not publisher:
+        return None
+    dates = [record.get("date", "") for record in records
+             if record.get("publisher") == publisher and record.get("date", "") <= date.today().isoformat()]
+    if not dates:
+        return ("9999-01-01", "9999-01-02")
+    latest = date.fromisoformat(max(dates))
+    end = date(latest.year + (latest.month == 12), latest.month % 12 + 1, 1)
+    return latest.replace(day=1).isoformat(), end.isoformat()
 
 
 def issue_records(records, bounds, publisher=None):
@@ -253,7 +274,7 @@ class ReportSearch:
 
     def search(self, question, *, scope_question=None):
         scope = scope_question or question
-        bounds = issue_date_range(scope)
+        bounds = report_bounds(scope, self.records)
         hits = self.dense_hits(question, bounds, max(20, self.top_k), scope_question=scope)
         return ranked_evidence(question, hits, issue_records(self.records, bounds, requested_publishers(scope)), self.top_k,
                                dated_issue=bounds is not None)
@@ -269,7 +290,7 @@ class LocalReportSearch:
     def search(self, question):
         import numpy as np
 
-        bounds = issue_date_range(question)
+        bounds = report_bounds(question, self.records)
         records = issue_records(self.records, bounds, requested_publishers(question))
         if not records:
             return Retrieval((), False)

@@ -9,6 +9,20 @@ from analyst.retrieval import LiveReports
 
 
 class AgentTests(unittest.TestCase):
+    def test_future_price_and_world_production_scenario_are_forecast(self):
+        from analyst.agent import automatic_scenario_shock
+        future = offline_route("Назови точную цену Brent через три месяца")
+        self.assertEqual((future.intent, future.horizon_months), ("forecast", 3))
+        question = "Как может измениться прогноз Brent при сокращении мировой добычи на 1 млн баррелей в сутки?"
+        self.assertEqual(automatic_scenario_shock(question), 1.0)
+        self.assertTrue(offline_route(question).scenario)
+        model = Mock()
+        planner, writer = Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer]
+        with patch("analyst.agent.calculate_brent", return_value={"benchmark": "Brent", "as_of": "2026-11-01", "method": "naive", "points": [], "source": "source"}):
+            result = run_agent("Назови точную цену Brent через три месяца", build_agent(Mock(), model, web=Mock()))
+        self.assertEqual(result.steps, ("forecast",))
+        self.assertIn("Точную будущую цену определить нельзя", result.message)
     def setUp(self):
         self.item = Evidence("report", "STEO", "2024-01-09", "eia.pdf#page=3", "Brent: $82.")
         self.reports = Mock()
