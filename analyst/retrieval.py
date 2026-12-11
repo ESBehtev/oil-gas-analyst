@@ -28,10 +28,10 @@ ISSUE_TOPICS = (
     ),
     (
         re.compile(r"спрос\w*\s+на\s+нефть|\boil demand\b", re.I),
-        re.compile(r"\b(?:world|global) oil demand\b", re.I),
+        re.compile(r"\b(?:world|global) (?:oil demand|(?:oil|liquid fuels) consumption)\b", re.I),
         (
             (re.compile(r"миров\w*|глобальн\w*|\b(?:world|global)\b", re.I),
-             re.compile(r"\b(?:world|global) oil demand\b", re.I)),
+             re.compile(r"\b(?:world|global) (?:oil demand|(?:oil|liquid fuels) consumption)\b", re.I)),
             (re.compile(r"прогноз|прогнозиров|оценк\w*|\bforecast", re.I),
              re.compile(r"\bforecast\b.{0,200}\b20\d{2}\b|\b20\d{2}\b.{0,200}\bforecast\b", re.I)),
         ),
@@ -182,13 +182,14 @@ def ranked_evidence(question, hits, records, top_k, *, dated_issue=False):
                 continue
             expected = [report_term for question_term, report_term in qualifiers
                         if question_term.search(question)]
-            # A broad topic alone is insufficient to promote a page.
-            if not expected:
+            # A broad demand question can use an explicitly labelled global demand passage.
+            broad_demand = bool(re.search(r"спрос\w*\s+на\s+нефть|\boil demand\b", question, re.I))
+            if not expected and not broad_demand:
                 continue
             for record in records:
                 content = record["text"]
                 if report_topic.search(content) and all(term.search(content) for term in expected):
-                    topic_scores[record["id"]] = len(expected)
+                    topic_scores[record["id"]] = 1 + len(expected)
                     candidates.setdefault(record["id"], (0.0, record))
     ranked = sorted(
         candidates.values(),
