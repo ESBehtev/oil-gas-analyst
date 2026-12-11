@@ -59,6 +59,8 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(price_evidence("Цена WTI в отчёте OPEC", text), 0)
 
     def test_issue_month_is_distinct_from_forecast_period(self):
+        self.assertEqual(issue_date_range("Какая цена была в январском отчёте EIA за 2024 год? Brent"),
+                         ("2024-01-01", "2024-02-01"))
         self.assertIsNone(issue_date_range("Какой прогноз цены на январь 2027 года?"))
         self.assertEqual(
             issue_date_range("Какую цену Urals для порта Приморск EIA указало в STEO за январь 2024 года?"),

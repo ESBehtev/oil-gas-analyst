@@ -70,7 +70,7 @@ ISSUE_MONTH = re.compile(
     rf"|(?:опубликовал\w*|опубликован\w*|вышел|вышла|вышло)\s+в\s+)"
     rf"(?P<month>{MONTH_NAME})\s+(?P<year>[1-9]\d{{3}})\b"
     rf"|\b(?P<adjective>{MONTH_ADJECTIVE})(?:ь?ск)(?:ий|ом|ого|ому|им)\s+"
-    rf"(?:выпуск\w*|отч[её]т\w*|steo|momr|omr)\s+(?P<issue_year>[1-9]\d{{3}})\b",
+    rf"(?:выпуск\w*|отч[её]т\w*|steo|momr|omr)(?:\s+(?:опек|opec|мэа|iea|eia))?(?:\s+за)?\s+(?P<issue_year>[1-9]\d{{3}})\b",
     re.IGNORECASE,
 )
 
