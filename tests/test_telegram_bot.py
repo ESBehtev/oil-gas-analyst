@@ -1,15 +1,27 @@
+import asyncio
 import unittest
-from unittest.mock import Mock, PropertyMock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 from telegram import Update
 
 from analyst.agent import AgentAnswer, HELP_MESSAGE
 from analyst.contracts import Evidence
 from analyst.telegram_bot import (FollowupRewrite, build_application, format_answer, next_context,
-                                  resolve_followup, rewrite_followup)
+                                  resolve_followup, rewrite_followup, typing_indicator)
 
 
 class TelegramBotTests(unittest.TestCase):
+    def test_public_mode_accepts_guest_only_in_private_chat(self):
+        app = build_application("123:dummy", 42, Mock(), public=True)
+        handler = app.handlers[0][1]
+        def update(chat_type):
+            return Update.de_json({"update_id": 1, "message": {
+                "message_id": 1, "date": 0, "text": "Brent?",
+                "chat": {"id": 43 if chat_type == "private" else -100, "type": chat_type},
+                "from": {"id": 43, "is_bot": False, "first_name": "Test"}}}, app.bot)
+        self.assertTrue(handler.check_update(update("private")))
+        self.assertFalse(handler.check_update(update("group")))
+
     def test_only_owner_in_private_chat_can_reach_agent(self):
         app = build_application("123:dummy", 42, Mock())
         handler = app.handlers[0][1]
@@ -104,3 +116,13 @@ class TelegramBotTests(unittest.TestCase):
         parts = format_answer(AgentAnswer("Исторический прогноз.", ("forecast",), forecast=forecast))
         self.assertIn("2026-01: 62.54 (90%: 53.27–71.03)", parts[0])
         self.assertIn(forecast["source"], parts[0])
+
+
+class TypingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_typing_is_refreshed_until_cancelled(self):
+        bot = Mock()
+        bot.send_chat_action = AsyncMock()
+        with patch("analyst.telegram_bot.asyncio.sleep", new=AsyncMock(side_effect=asyncio.CancelledError)):
+            with self.assertRaises(asyncio.CancelledError):
+                await typing_indicator(bot, 42)
+        bot.send_chat_action.assert_awaited_once_with(chat_id=42, action="typing")
