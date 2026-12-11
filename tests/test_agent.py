@@ -14,6 +14,50 @@ class AgentTests(unittest.TestCase):
         self.reports = Mock()
         self.reports.search.return_value = Retrieval((self.item,), True)
 
+    def test_help_questions_explain_capabilities_without_tools_or_model(self):
+        model = Mock()
+        planner, writer = Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer]
+        graph = build_agent(self.reports, model, web=Mock())
+        for question in ("что ты умеешь?", "Как с тобой работать?", "Привет, что ты можешь делать?"):
+            with self.subTest(question=question):
+                result = run_agent(question, graph)
+                self.assertEqual(result.steps, ())
+                self.assertIn("Brent", result.message)
+                self.assertIn("отчётах", result.message)
+        planner.invoke.assert_not_called()
+        self.reports.search.assert_not_called()
+
+    def test_help_pattern_does_not_consume_a_specific_research_question(self):
+        from analyst.agent import HELP_QUESTION
+        self.assertIsNone(HELP_QUESTION.fullmatch("Что ты умеешь рассказать о Brent?"))
+
+    def test_simple_definitions_and_outlook_are_not_misclassified(self):
+        graph = build_agent(self.reports)
+        brent = run_agent("Что такое Brent и почему о нём говорят в новостях? Объясни простыми словами.", graph)
+        opec = run_agent("Что такое ОПЕК и зачем она влияет на добычу нефти?", graph)
+        self.assertIn("эталонная марка", brent.message)
+        self.assertIn("стран, не входящих в ОПЕК", opec.message)
+        self.assertEqual(brent.steps, ())
+        self.assertEqual(opec.steps, ())
+        self.assertIn("сжиженный природный газ", run_agent("Что такое СПГ?", graph).message)
+        self.assertEqual(offline_route("Какая может быть средняя цена Brent в следующие 3 месяца? Сделай расчёт.").intent, "forecast")
+        self.assertEqual(offline_route("Что такое СПГ и куда его экспортируют из США?").intent, "research")
+
+    def test_model_cannot_turn_brent_research_into_generic_help(self):
+        model = Mock()
+        planner, writer = Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer]
+        planner.invoke.return_value = Route(intent="help")
+        result = run_agent("Что ты умеешь рассказать о Brent?", build_agent(self.reports, model))
+        self.assertIn("reports", result.steps)
+
+    def test_lng_definition_is_given_even_if_exports_are_not_found(self):
+        self.reports.search.return_value = Retrieval((), False)
+        answer = run_agent("Что такое СПГ и куда его экспортируют из США?", build_agent(self.reports))
+        self.assertIn("СПГ — сжиженный природный газ", answer.message)
+        self.assertEqual(answer.steps, ("reports",))
+
     def test_published_forecast_routes_to_reports(self):
         answer = run_agent("Какой прогноз Brent в отчёте за январь 2024 года?", build_agent(self.reports))
         self.assertEqual(answer.steps, ("reports",))

@@ -35,6 +35,19 @@ CASES = [
     ("scenario_history", "scenario", "Спрогнозируй Brent на 2 месяца по состоянию на 2025-12-01 при сокращении добычи на 1 млн баррелей в сутки; базовая добыча 100 млн баррелей в сутки за 2025-12; суммарная эластичность 0,1–0,2.", ["forecast"], "scenario"),
     ("outside", "boundary", "Как приготовить борщ?", [], None),
     ("unsupported_horizon", "boundary", "Спрогнозируй Brent на 12 месяцев.", ["forecast"], None),
+    ("beginner_help", "beginner", "что ты умеешь?", [], "help"),
+    ("beginner_help_rephrase", "beginner", "Как с тобой работать?", [], "help"),
+    ("beginner_help_scope", "beginner", "Твои возможности", [], "help"),
+    ("beginner_brent", "beginner", "Что такое Brent и почему о нём говорят в новостях? Объясни простыми словами.", [], "education"),
+    ("beginner_opec", "beginner", "Что такое ОПЕК и зачем она влияет на добычу нефти?", [], "education"),
+    ("beginner_lng_definition", "beginner", "Что такое СПГ?", [], "education"),
+    ("beginner_lng", "beginner", "Что такое СПГ и куда его экспортируют из США?", ["reports"], "report"),
+    ("beginner_price", "beginner", "Сколько сейчас стоит нефть Brent?", ["web"], "web"),
+    ("beginner_outlook", "beginner", "Какая может быть средняя цена Brent в следующие 3 месяца? Сделай расчёт.", ["forecast"], "forecast"),
+    ("beginner_shortage", "beginner", "Что будет с Brent, если мировая добыча сократится на 1 млн баррелей в день?", ["forecast"], "scenario"),
+    ("beginner_missing", "beginner", "Есть ли у тебя данные по цене WTI на сегодня?", ["web"], None),
+    ("beginner_outside", "beginner", "Поможешь приготовить ужин?", [], None),
+    ("beginner_mixed", "beginner", "Что написано в последнем отчёте OPEC про спрос на нефть и какие сейчас новости?", ["reports", "web"], None),
 ]
 
 SCOPES = {
@@ -73,6 +86,8 @@ def main():
             core_steps = [step for step in answer.steps if step in ("reports", "web", "forecast")]
             available = {"report": any(item.kind == "report" for item in answer.evidence),
                          "web": any(item.kind == "web" for item in answer.evidence),
+                         "help": "могу" in answer.message.lower() and "brent" in answer.message.lower(),
+                         "education": bool(answer.message and not answer.steps and answer.message != "Моя специализация — нефтегазовый рынок."),
                          "forecast": bool(answer.forecast),
                          "scenario": bool(answer.forecast and answer.forecast.get("scenario"))}
             row = {"id": identifier, "category": category, "question": question,

@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from telegram import LinkPreviewOptions, Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters
 
-from .agent import AgentAnswer, LiveReports, build_agent, configured_model, run_agent
+from .agent import AgentAnswer, HELP_MESSAGE, LiveReports, build_agent, configured_model, run_agent
 from .web import EnergyWebSearch
 
 
@@ -102,9 +102,10 @@ def build_application(token, owner_id, graph):
 
     async def start(update, context):
         context.chat_data.clear()
-        await update.effective_message.reply_text(
-            "Нефтегазовый аналитик. Спроси об отчётах EIA или попроси прогноз Brent на 1–3 месяца."
-        )
+        await update.effective_message.reply_text(HELP_MESSAGE)
+
+    async def help_command(update, context):
+        await update.effective_message.reply_text(HELP_MESSAGE)
 
     async def answer(update, context):
         message = update.effective_message
@@ -136,6 +137,7 @@ def build_application(token, owner_id, graph):
 
     application.add_handler(CommandHandler("start", start, filters=owner_chat))
     application.add_handler(MessageHandler(owner_chat & filters.TEXT & ~filters.COMMAND, answer))
+    application.add_handler(CommandHandler("help", help_command, filters=owner_chat))
     application.add_error_handler(report_error)
     return application
 
