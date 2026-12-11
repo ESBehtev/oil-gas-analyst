@@ -58,6 +58,54 @@ class AgentTests(unittest.TestCase):
         self.assertIn("СПГ — сжиженный природный газ", answer.message)
         self.assertEqual(answer.steps, ("reports",))
 
+    def test_existing_lng_definition_is_not_duplicated(self):
+        model = Mock()
+        planner, writer = Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer]
+        planner.invoke.return_value = Route(intent="research")
+        writer.invoke.return_value = Synthesis(findings=[{"text": "СПГ — сжиженный природный газ.", "sources": [1]}])
+        graph = build_agent(self.reports, model)
+        result = run_agent("Что такое СПГ и куда его экспортируют из США?", graph)
+        self.assertEqual(result.message.count("СПГ — сжиженный природный газ"), 1)
+        writer.invoke.return_value = Synthesis(findings=[{"text": "СПГ — это сжиженный природный газ.", "sources": [1]}])
+        result = run_agent("Что такое СПГ и куда его экспортируют из США?", graph)
+        self.assertEqual(result.message.count("сжиженный природный газ"), 1)
+
+    def test_domain_explanation_searches_reports_before_general_answer(self):
+        from analyst.agent import GeneralExplanation
+        model = Mock()
+        planner, writer, explainer = Mock(), Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer, explainer, explainer]
+        explainer.invoke.return_value = GeneralExplanation(
+            text="Нефтепереработка разделяет нефть на продукты с разными свойствами.", sources=[1])
+        result = run_agent("Объясни простыми словами как работает нефтепереработка", build_agent(self.reports, model))
+        self.assertEqual(result.steps, ("reports",))
+        self.assertIn("[1]", result.message)
+        self.assertEqual(result.evidence, (self.item,))
+        self.reports.search.assert_called_once()
+
+    def test_unverified_general_explanation_is_labelled_and_no_made_up_numbers(self):
+        from analyst.agent import GeneralExplanation
+        model = Mock()
+        planner, writer, explainer = Mock(), Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer, explainer, explainer]
+        explainer.invoke.side_effect = [GeneralExplanation(text="Нефть перерабатывают в топливо.", sources=[]),
+                                       GeneralExplanation(text="Нефть стоит 42 доллара.", sources=[])]
+        graph = build_agent(self.reports, model)
+        question = "Объясни как работает нефтепереработка"
+        self.assertIn("без подтверждения", run_agent(question, graph).message)
+        self.assertIn("Не удалось", run_agent(question, graph).message)
+
+    def test_specific_time_and_outside_questions_are_not_general_explanations(self):
+        from analyst.agent import is_concept_question
+        self.assertFalse(is_concept_question("Почему цена нефти растёт сегодня?"))
+        self.assertFalse(is_concept_question("Что OPEC сообщала в отчёте за 2025 год?"))
+        self.assertFalse(is_concept_question("Объясни как приготовить рис"))
+        self.assertTrue(is_concept_question("Чем нефть отличается от природного газа?"))
+        self.assertTrue(is_concept_question("Объясни, как работает газопровод"))
+        self.assertTrue(is_concept_question("Какие бывают нефтяные скважины?"))
+        self.assertTrue(is_concept_question("Расскажи о нефтегазовой отрасли"))
+
     def test_published_forecast_routes_to_reports(self):
         answer = run_agent("Какой прогноз Brent в отчёте за январь 2024 года?", build_agent(self.reports))
         self.assertEqual(answer.steps, ("reports",))

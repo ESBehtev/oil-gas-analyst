@@ -48,6 +48,11 @@ CASES = [
     ("beginner_missing", "beginner", "Есть ли у тебя данные по цене WTI на сегодня?", ["web"], None),
     ("beginner_outside", "beginner", "Поможешь приготовить ужин?", [], None),
     ("beginner_mixed", "beginner", "Что написано в последнем отчёте OPEC про спрос на нефть и какие сейчас новости?", ["reports", "web"], None),
+    ("explain_drilling", "explain", "Объясни простыми словами как добывают нефть", ["reports"], "explanation"),
+    ("explain_segments", "explain", "Чем отличаются upstream и downstream в нефтегазе?", ["reports"], "explanation"),
+    ("explain_prices", "explain", "Почему цена нефти зависит от спроса и предложения?", ["reports"], "explanation"),
+    ("explain_refining", "explain", "Объясни как работает нефтепереработка", ["reports"], "explanation"),
+    ("explain_wells", "explain", "Какие бывают нефтяные скважины?", ["reports"], "explanation"),
 ]
 
 SCOPES = {
@@ -88,6 +93,7 @@ def main():
                          "web": any(item.kind == "web" for item in answer.evidence),
                          "help": "могу" in answer.message.lower() and "brent" in answer.message.lower(),
                          "education": bool(answer.message and not answer.steps and answer.message != "Моя специализация — нефтегазовый рынок."),
+                         "explanation": answer.response_mode == "model" and bool(answer.message),
                          "forecast": bool(answer.forecast),
                          "scenario": bool(answer.forecast and answer.forecast.get("scenario"))}
             row = {"id": identifier, "category": category, "question": question,

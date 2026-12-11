@@ -3,9 +3,10 @@ from unittest.mock import Mock, PropertyMock, patch
 
 from telegram import Update
 
-from analyst.agent import AgentAnswer
+from analyst.agent import AgentAnswer, HELP_MESSAGE
 from analyst.contracts import Evidence
-from analyst.telegram_bot import build_application, format_answer, next_context, resolve_followup
+from analyst.telegram_bot import (FollowupRewrite, build_application, format_answer, next_context,
+                                  resolve_followup, rewrite_followup)
 
 
 class TelegramBotTests(unittest.TestCase):
@@ -47,6 +48,7 @@ class TelegramBotTests(unittest.TestCase):
         question, answer = resolve_followup("С помощью чего прогноз делал?", context)
         self.assertIn("2026-12 — экспоненциальное сглаживание Holt", answer.message)
         self.assertIn("2027-01 — ARIMA(1,1,0)", answer.message)
+        self.assertIn("интервал", resolve_followup("Как ты это посчитал?", context)[1].message.lower())
         resolved, answer = resolve_followup("Поищи в интернете цены на сегодня", context)
         self.assertTrue(resolved.endswith(" Brent"))
         self.assertIsNone(answer)
@@ -54,6 +56,40 @@ class TelegramBotTests(unittest.TestCase):
         self.assertEqual(resolve_followup("Сколько стоит WTI сегодня?", context)[0], "Сколько стоит WTI сегодня?")
         with patch("analyst.telegram_bot.monotonic", return_value=context["time"] + 1801):
             self.assertEqual(resolve_followup("цены сегодня", context)[0], "цены сегодня")
+
+    def test_followup_about_reports_after_help(self):
+        context = next_context("что ты умеешь?", AgentAnswer(HELP_MESSAGE, ()))
+        question, answer = resolve_followup("что вообще за отчеты эти, я не понимаю?", context)
+        self.assertIn("EIA", answer.message)
+        self.assertIn("OPEC", answer.message)
+        self.assertIn("IEA", answer.message)
+        self.assertEqual(answer.steps, ())
+        self.assertIsNone(resolve_followup("Какой прогноз из отчёта за 2025 год?", context)[1])
+
+    def test_next_year_is_clarified_when_previous_question_is_historical(self):
+        context = next_context("Что IEA прогнозировала в отчёте за январь 2025 года?", AgentAnswer("Оценка IEA.", ()))
+        _, answer = resolve_followup("А что на следующий год?", context)
+        self.assertIn("2026", answer.message)
+        self.assertIn("Уточни", answer.message)
+        self.assertIsNone(resolve_followup("Спрогнозируй Brent на следующий год", context)[1])
+
+    def test_rewrite_only_uses_context_for_referential_followups(self):
+        context = next_context("Что такое Brent?", AgentAnswer("Brent — эталонная нефть.", ()))
+        model = Mock()
+        resolver = model.with_structured_output.return_value
+        resolver.invoke.return_value = FollowupRewrite(standalone="Почему цена Brent меняется?")
+        self.assertEqual(rewrite_followup("Почему она меняется?", context, model), "Почему цена Brent меняется?")
+        resolver.invoke.reset_mock()
+        self.assertEqual(rewrite_followup("Какая цена WTI сегодня?", context, model), "Какая цена WTI сегодня?")
+        resolver.invoke.assert_not_called()
+        resolver.invoke.return_value = FollowupRewrite(standalone="https://example.com/")
+        self.assertEqual(rewrite_followup("Почему она меняется?", context, model), "Почему она меняется?")
+        resolver.invoke.return_value = FollowupRewrite(standalone="Почему Brent менялся в 2020 году?")
+        self.assertEqual(rewrite_followup("Почему она меняется?", context, model), "Почему она меняется?")
+        resolver.invoke.return_value = FollowupRewrite(standalone="Почему Brent меняется?")
+        self.assertEqual(rewrite_followup("Почему WTI меняется?", context, model), "Почему WTI меняется?")
+        with patch("analyst.telegram_bot.monotonic", return_value=context["time"] + 1801):
+            self.assertEqual(rewrite_followup("Почему она меняется?", context, model), "Почему она меняется?")
 
     def test_long_responses_keep_numbered_source_links(self):
         evidence = Evidence("report", "STEO", "2024-01-09", "https://example.com/jan.pdf#page=3", "Excerpt.")
