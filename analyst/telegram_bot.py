@@ -1,5 +1,6 @@
 """Private Telegram interface for the analyst graph."""
 import asyncio
+from contextlib import suppress
 import json
 import logging
 import os
@@ -9,7 +10,8 @@ from time import monotonic
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
-from telegram import LinkPreviewOptions, Update
+from telegram import LinkPreviewOptions, ReplyKeyboardMarkup, Update
+from telegram.constants import ChatAction
 from telegram.ext import Application, CommandHandler, MessageHandler, filters
 
 from .agent import AgentAnswer, HELP_MESSAGE, LiveReports, build_agent, configured_model, run_agent
@@ -20,6 +22,24 @@ from .web import EnergyWebSearch
 logger = logging.getLogger(__name__)
 # Allow for characters represented by two UTF-16 code units in Telegram.
 MESSAGE_CHARS = 1900
+EXAMPLE_KEYBOARD = ReplyKeyboardMarkup([
+    ["Что ты умеешь?", "Что такое Brent?"],
+    ["Последняя цена Brent", "Прогноз Brent на 3 месяца"],
+], resize_keyboard=True, input_field_placeholder="Задайте вопрос о нефтегазовом рынке")
+WELCOME = ("Привет! Я нефтегазовый аналитик. Помогу разобраться в отрасли, "
+           "найти данные в отчётах и рассчитать прогноз Brent.\n\n"
+           "Напишите свой вопрос или выберите пример ниже. "
+           "Команда /help покажет возможности, /reset начнёт новый диалог.")
+
+
+async def typing_indicator(bot, chat_id):
+    """Refresh Telegram's short-lived typing status while the request runs."""
+    while True:
+        try:
+            await bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
+        except Exception as error:
+            logger.warning("Typing status unavailable (%s)", type(error).__name__)
+        await asyncio.sleep(4)
 
 
 def format_answer(answer: AgentAnswer) -> list[str]:
@@ -163,18 +183,23 @@ def next_context(question, result):
     return {"time": monotonic(), "benchmark": benchmark, "forecast": result.forecast,
             "question": question[:400], "answer": result.message[:1200]}
 
-def build_application(token, owner_id, graph, model=None):
+def build_application(token, owner_id, graph, model=None, *, public=False, daily_limit=60):
     application = Application.builder().token(token).build()
-    owner_chat = filters.ChatType.PRIVATE & filters.User(user_id=owner_id)
+    owner_chat = filters.ChatType.PRIVATE & (filters.ALL if public else filters.User(user_id=owner_id))
+    usage = {"date": None, "count": 0}
 
     async def start(update, context):
-        context.chat_data.clear()
+        context.chat_data.pop("last_turn", None)
         context.chat_data["last_turn"] = next_context("/start", AgentAnswer(HELP_MESSAGE, ()))
-        await update.effective_message.reply_text(HELP_MESSAGE)
+        await update.effective_message.reply_text(WELCOME, reply_markup=EXAMPLE_KEYBOARD)
 
     async def help_command(update, context):
         context.chat_data["last_turn"] = next_context("/help", AgentAnswer(HELP_MESSAGE, ()))
-        await update.effective_message.reply_text(HELP_MESSAGE)
+        await update.effective_message.reply_text(HELP_MESSAGE, reply_markup=EXAMPLE_KEYBOARD)
+
+    async def reset(update, context):
+        context.chat_data.pop("last_turn", None)
+        await update.effective_message.reply_text("Контекст очищен. Задайте новый вопрос.", reply_markup=EXAMPLE_KEYBOARD)
 
     async def answer(update, context):
         message = update.effective_message
@@ -182,7 +207,21 @@ def build_application(token, owner_id, graph, model=None):
         if not 1 <= len(question) <= 2000:
             await message.reply_text("Введите вопрос длиной от 1 до 2000 символов.")
             return
+        if public and update.effective_user.id != owner_id:
+            today = date.today()
+            if usage["date"] != today:
+                usage.update(date=today, count=0)
+            if usage["count"] >= daily_limit:
+                await message.reply_text("На сегодня лимит демонстрации исчерпан. Попробуйте завтра.")
+                return
+            previous = context.chat_data.get("last_request_time")
+            if previous is not None and monotonic() - previous < 5:
+                await message.reply_text("Подождите немного перед следующим вопросом.")
+                return
+            context.chat_data["last_request_time"] = monotonic()
+            usage["count"] += 1
         resolved, immediate = resolve_followup(question, context.chat_data.get("last_turn"))
+        typing = asyncio.create_task(typing_indicator(context.bot, update.effective_chat.id))
         try:
             if immediate is None and resolved == question:
                 resolved = await asyncio.to_thread(rewrite_followup, question, context.chat_data.get("last_turn"), model)
@@ -191,6 +230,10 @@ def build_application(token, owner_id, graph, model=None):
             logger.warning("Agent request failed (%s)", type(error).__name__)
             await message.reply_text("Аналитик временно недоступен. Попробуйте позже.")
             return
+        finally:
+            typing.cancel()
+            with suppress(asyncio.CancelledError):
+                await typing
         if immediate is None or immediate.message == REPORTS_EXPLANATION:
             context.chat_data["last_turn"] = next_context(resolved, result)
         if os.getenv("OUROBOROS_REVIEW_QUEUE"):
@@ -209,6 +252,7 @@ def build_application(token, owner_id, graph, model=None):
     application.add_handler(CommandHandler("start", start, filters=owner_chat))
     application.add_handler(MessageHandler(owner_chat & filters.TEXT & ~filters.COMMAND, answer))
     application.add_handler(CommandHandler("help", help_command, filters=owner_chat))
+    application.add_handler(CommandHandler("reset", reset, filters=owner_chat))
     application.add_error_handler(report_error)
     return application
 
@@ -226,7 +270,12 @@ def main():
         raise SystemExit("Задайте TELEGRAM_BOT_TOKEN и положительный TELEGRAM_OWNER_ID.")
     try:
         model = configured_model()
-        application = build_application(token, int(owner), build_agent(LiveReports(), model, web=EnergyWebSearch()), model)
+        public = os.getenv("TELEGRAM_PUBLIC", "0").strip() == "1"
+        daily_limit = int(os.getenv("TELEGRAM_PUBLIC_DAILY_LIMIT", "60"))
+        if daily_limit < 1:
+            raise ValueError("TELEGRAM_PUBLIC_DAILY_LIMIT must be positive")
+        application = build_application(token, int(owner), build_agent(LiveReports(), model, web=EnergyWebSearch()), model,
+                                        public=public, daily_limit=daily_limit)
         application.run_polling(allowed_updates=[Update.MESSAGE], bootstrap_retries=0)
     except Exception as error:
         raise SystemExit(f"Остановка Telegram-бота ({type(error).__name__}).") from None

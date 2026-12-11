@@ -96,6 +96,23 @@ class AgentTests(unittest.TestCase):
         self.assertIn("без подтверждения", run_agent(question, graph).message)
         self.assertIn("Не удалось", run_agent(question, graph).message)
 
+    def test_russian_explanation_retries_english_and_rejects_repeated_mismatch(self):
+        from analyst.agent import GeneralExplanation
+        model = Mock()
+        planner, writer, explainer = Mock(), Mock(), Mock()
+        model.with_structured_output.side_effect = [planner, writer, explainer, explainer]
+        explainer.invoke.side_effect = [
+            GeneralExplanation(text="Oil is refined into fuel.", sources=[]),
+            GeneralExplanation(text="Нефть перерабатывают в топливо.", sources=[]),
+            GeneralExplanation(text="Oil is refined.", sources=[]),
+            GeneralExplanation(text="Oil becomes fuel.", sources=[]),
+        ]
+        graph = build_agent(self.reports, model)
+        question = "Объясни как работает нефтепереработка"
+        self.assertIn("Нефть перерабатывают", run_agent(question, graph).message)
+        self.assertIn("Не удалось", run_agent(question, graph).message)
+        self.assertEqual(explainer.invoke.call_count, 4)
+
     def test_specific_time_and_outside_questions_are_not_general_explanations(self):
         from analyst.agent import is_concept_question
         self.assertFalse(is_concept_question("Почему цена нефти растёт сегодня?"))
