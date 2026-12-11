@@ -19,6 +19,16 @@ CHUNK = {
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_latest_issue_broad_oil_demand_promotes_relevant_passage(self):
+        demand = {**CHUNK, "id": "demand", "locator": "https://example.com/demand",
+                  "text": "Global oil demand. Global liquid fuels consumption falls this year."}
+        unrelated = {**CHUNK, "id": "unrelated", "locator": "https://example.com/notes",
+                     "text": "Notes on methodology and economic assumptions."}
+        result = ranked_evidence("Спрос на нефть в последнем отчёте EIA",
+                                 [{"score": 0.9, "payload": unrelated}], [unrelated, demand], 2,
+                                 dated_issue=True)
+        self.assertEqual(result.items[0].locator, demand["locator"])
+
     def test_latest_issue_uses_requested_publisher_and_respects_explicit_date(self):
         records = [
             {**CHUNK, "publisher": "U.S. Energy Information Administration", "date": "2024-01-09"},
