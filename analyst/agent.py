@@ -34,6 +34,44 @@ PROMPT_VERSION = sha256(PROMPT.encode()).hexdigest()[:12]
 MAX_MODEL_OUTPUT_TOKENS = 1200
 MAX_SOURCE_CHARS = 2400
 RUSSIAN_WORD = re.compile(r"[А-Яа-яЁё]{2,}")
+HELP_MESSAGE = (
+    "Я помогаю разбираться в нефтегазовом рынке. Могу:\n"
+    "• искать данные в доступных отчётах EIA, OPEC и IEA и давать ссылки;\n"
+    "• находить свежие новости и последнюю опубликованную цену Brent с датой;\n"
+    "• рассчитывать прогноз среднемесячной цены Brent на 1–3 месяца с интервалом;\n"
+    "• оценивать условный сценарий сокращения добычи с указанными допущениями.\n\n"
+    "Например: «Сколько стоит Brent?», «Что IEA пишет о добыче нефти?» или "
+    "«Спрогнозируй Brent на 3 месяца». Для прогноза нужны актуальные данные; "
+    "сценарный расчёт показывает чувствительность к допущениям, а не гарантированную цену."
+)
+HELP_QUESTION = re.compile(
+    r"(?:привет[,!]?\s*)?(?:а\s+)?(?:что\s+(?:ты\s+)?(?:умеешь|можешь)(?:\s+делать)?|"
+    r"как(?:\s+тебя)?\s+использовать|как\s+с\s+тобой\s+работать|"
+    r"чем\s+ты\s+можешь\s+(?:мне\s+)?помочь|что\s+умеет\s+этот\s+бот|"
+    r"твои\s+возможности|что\s+ты\s+такое|кто\s+ты|помощь|help)\s*[?.!]*", re.I)
+
+
+def introductory_answer(question):
+    """Answer narrow introductory questions without swallowing requests for live data."""
+    if not re.match(r"^\s*(?:объясни[, ]+)?что\s+такое\s+", question, re.I):
+        return None
+    if re.search(r"сегодня|сейчас|стоимост|сколько\s+стоит|прогноз|отч[её]т|\b20\d{2}\b", question, re.I):
+        return None
+    if re.fullmatch(r"\s*(?:объясни[, ]+)?что\s+такое\s+(?:brent|брент)(?:\s+и\s+почему\s+о\s+н[её]м\s+говорят\s+в\s+новостях)?[?.!]*(?:\s*объясни\s+простыми\s+словами[?.!]*)?\s*", question, re.I):
+        return ("Brent — эталонная марка нефти, связанная с добычей в Северном море. "
+                "Её котировки используют как ориентир для ценообразования на международном рынке. "
+                "В новостях её упоминают, потому что изменения цены помогают следить за нефтяным рынком. "
+                "Цена Brent не совпадает автоматически с ценой любого другого сорта нефти.")
+    if re.fullmatch(r"\s*(?:объясни[, ]+)?что\s+такое\s+(?:опек|opec)(?:\s+и\s+зачем\s+она\s+влияет\s+на\s+добычу\s+нефти)?[?.!]*\s*", question, re.I):
+        return ("ОПЕК — организация стран — экспортёров нефти. Она координирует нефтяную политику "
+                "стран-участниц. Решения о добыче могут влиять на предложение нефти и ожидания рынка, "
+                "но цена зависит и от спроса, запасов и других производителей. "
+                "ОПЕК+ включает также ряд стран, не входящих в ОПЕК.")
+    if re.fullmatch(r"\s*(?:объясни[, ]+)?что\s+такое\s+(?:спг|lng)[?.!]*\s*", question, re.I):
+        return ("СПГ — сжиженный природный газ. Его охлаждают, чтобы уменьшить объём "
+                "и перевозить, в том числе морем; после доставки газ можно снова перевести "
+                "в газообразное состояние.")
+    return None
 SHOCK_PATTERN = (r"(?:сокращени\w*\s+добыч\w*|снижени\w*\s+добыч\w*|"
                  r"добыч\w*\s+(?:сократ\w*|сниз\w*))\s+на\s+"
                  r"(\d+(?:[.,]\d+)?)\s*млн\s*(?:барр\w*|б)(?:\s*/\s*с|\s+в\s+сутки|\s+в\s+день)")
@@ -76,7 +114,7 @@ def automatic_scenario_shock(question):
     return float(found[0].replace(",", ".")) if len(found) == 1 else None
 
 class Route(BaseModel):
-    intent: Literal["outside", "research", "fresh", "forecast"]
+    intent: Literal["outside", "help", "education", "research", "fresh", "forecast"]
     benchmark: Literal["Brent", "WTI", "Urals"] | None = None
     horizon_months: int = Field(default=3, ge=1, le=3)
     as_of: date | None = None
@@ -140,6 +178,12 @@ class State(TypedDict, total=False):
 def offline_route(question):
     normalized = question.casefold()
     intent = classify(question)
+    if re.search(r"\b(?:спг|lng)\b", normalized) and intent == "outside":
+        intent = "research"
+    if (re.search(r"\bbrent\b|брент", normalized) and
+            re.search(r"прогноз|спрогноз|рассчита|расч[её]т", normalized) and
+            re.search(r"месяц|\bмес\b", normalized)):
+        intent = "forecast"
     if re.search(SHOCK_PATTERN, normalized, re.I) and re.search(r"\bbrent\b|брент", normalized):
         intent = "forecast"
     if issue_date_range(question) or (
@@ -327,12 +371,18 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     @graph_step("route")
     def route(state):
         question = state["question"]
+        if HELP_QUESTION.fullmatch(question.strip()):
+            return {"route": Route(intent="help")}
+        if introductory_answer(question):
+            return {"route": Route(intent="education")}
         fallback = offline_route(question)
         mixed = bool(re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I) and
                      re.search(r"новост|интернет|веб|актуальн|сегодня|сейчас|web|latest", question, re.I))
         if mixed:
             return {"route": Route(intent="research")}
         if fallback.intent == "forecast" and fallback.scenario and automatic_scenario_shock(question) is not None:
+            return {"route": fallback}
+        if fallback.intent == "forecast" and re.search(r"расч[её]т|рассчита|спрогноз|сдела\w*\s+прогноз", question, re.I):
             return {"route": fallback}
         if web is not None and oil_price_question(question) and (
             re.search(r"сегодня|сейчас|текущ|последн|актуальн|\btoday\b|\blatest\b", question, re.I)
@@ -351,6 +401,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                 ("human", question),
             ], name="choose-tool", model_name=model_name)
             if plan is not None:
+                if plan.intent in ("help", "education") or (plan.intent == "outside" and fallback.intent != "outside"):
+                    return {"route": fallback}
                 if plan.intent == "forecast" and fallback.scenario:
                     plan.scenario = True
                     if plan.benchmark is None:
@@ -430,7 +482,11 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
         result = state.get("retrieval", Retrieval((), False))
         prediction = state.get("forecast")
         response_mode = "local"
-        if intent == "outside":
+        if intent == "education":
+            message = introductory_answer(state["question"])
+        elif intent == "help":
+            message = HELP_MESSAGE
+        elif intent == "outside":
             message = "Моя специализация — нефтегазовый рынок."
         elif intent == "fresh" and result.items and result.items[0].title == BRENT_TITLE:
             message = result.items[0].excerpt + " [1]"
@@ -527,6 +583,9 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                 message += "\n\n" + state["status"]
             if state.get("web_status"):
                 message += "\n\n" + state["web_status"]
+        if intent == "research" and re.search(r"\bчто\s+такое\s+(?:спг|lng)\b", state["question"], re.I):
+            message = ("СПГ — сжиженный природный газ: его охлаждают, чтобы уменьшить объём "
+                       "и перевозить, в том числе морем.\n\n" + message)
         evidence = result.items
         if reviewer is not None and intent == "research" and not result.sufficient:
             evidence = ()
@@ -539,7 +598,7 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     graph.add_node("respond", respond)
     graph.add_edge(START, "route")
     graph.add_conditional_edges("route", lambda state: state["route"].intent,
-                                {"outside": "respond", "research": "reports",
+                                {"outside": "respond", "help": "respond", "education": "respond", "research": "reports",
                                  "fresh": "web" if web is not None else "reports", "forecast": "forecast"})
     def after_reports(state):
         if state["route"].intent != "research":

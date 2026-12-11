@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from telegram import Update
 
@@ -24,6 +24,20 @@ class TelegramBotTests(unittest.TestCase):
         self.assertTrue(handler.check_update(message(42, "private")))
         self.assertFalse(handler.check_update(message(43, "private")))
         self.assertFalse(handler.check_update(message(42, "group")))
+
+    def test_help_command_is_restricted_to_private_owner(self):
+        app = build_application("123:dummy", 42, Mock())
+        handler = app.handlers[0][2]
+        def update(user, chat_type):
+            return Update.de_json({"update_id": 1, "message": {
+                "message_id": 1, "date": 0, "text": "/help",
+                "entities": [{"type": "bot_command", "offset": 0, "length": 5}],
+                "chat": {"id": user, "type": chat_type},
+                "from": {"id": user, "is_bot": False, "first_name": "Test"}}}, app.bot)
+        with patch.object(type(app.bot), "username", new_callable=PropertyMock, return_value="test_bot"):
+            self.assertTrue(handler.check_update(update(42, "private")))
+            self.assertFalse(handler.check_update(update(43, "private")))
+            self.assertFalse(handler.check_update(update(42, "group")))
 
     def test_followups_use_actual_forecast_and_explicit_new_subject(self):
         forecast = {"benchmark": "Brent", "source": "https://example.com/series", "points": [
