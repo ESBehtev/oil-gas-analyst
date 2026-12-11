@@ -46,7 +46,9 @@ def format_answer(answer: AgentAnswer) -> list[str]:
     parts = [answer.message]
     if answer.forecast:
         forecast = answer.forecast
-        rows = [f"Brent · {forecast['method']} · USD/барр.",
+        methods = {"naive": "последняя известная цена", "holt": "сглаживание Холта",
+                   "arima_110": "ARIMA(1,1,0)", "by_horizon": "метод выбран для каждого месяца"}
+        rows = [f"Brent · {methods.get(forecast['method'], forecast['method'])} · USD/барр.",
                 f"Последний месяц данных: {forecast['as_of']}"]
         rows.extend(
             f"{point['month'][:7]}: {point['value']:.2f} "

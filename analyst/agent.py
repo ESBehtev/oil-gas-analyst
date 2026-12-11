@@ -80,7 +80,7 @@ def is_concept_question(question):
     explain = re.search(r"что\s+такое|что\s+(?:означает|значит)|объясни|поясни|расскажи\s+(?:простыми\s+словами\s+)?(?:что|как|почему|про|о|об)|чем.{0,60}отлича|в\s+ч[её]м\s+разниц|какие\s+бывают|какие.{0,40}виды|зачем|почему|как.{0,45}(?:работа|устро|формиру|влия|добыва|перерабат)|простыми\s+словами", question, re.I)
     specific = re.search(r"сегодня|сейчас|текущ|последн|недавн|новост|актуальн|\b20\d{2}\b|отч[её]т|статистик|прогноз|рассчита|сколько\s+стоит|куда.{0,30}экспорт|направлени\w*\s+экспорт|\d+\s*(?:%|млн|баррел)", question, re.I)
     return bool(topic and explain and not specific)
-SHOCK_PATTERN = (r"(?:сокращени\w*\s+добыч\w*|снижени\w*\s+добыч\w*|"
+SHOCK_PATTERN = (r"(?:сокращени\w*\s+(?:миров\w*\s+)?добыч\w*|снижени\w*\s+(?:миров\w*\s+)?добыч\w*|"
                  r"добыч\w*\s+(?:сократ\w*|сниз\w*))\s+на\s+"
                  r"(\d+(?:[.,]\d+)?)\s*млн\s*(?:барр\w*|б)(?:\s*/\s*с|\s+в\s+сутки|\s+в\s+день)")
 
@@ -193,8 +193,9 @@ def offline_route(question):
     intent = classify(question)
     if re.search(r"\b(?:спг|lng)\b", normalized) and intent == "outside":
         intent = "research"
+    future_horizon = re.search(r"через\s+(?:[1-3]|один|два|две|три)\s+(?:месяц\w*|мес\b)", normalized)
     if (re.search(r"\bbrent\b|брент", normalized) and
-            re.search(r"прогноз|спрогноз|рассчита|расч[её]т", normalized) and
+            (re.search(r"прогноз|спрогноз|рассчита|расч[её]т", normalized) or future_horizon) and
             re.search(r"месяц|\bмес\b", normalized)):
         intent = "forecast"
     if re.search(SHOCK_PATTERN, normalized, re.I) and re.search(r"\bbrent\b|брент", normalized):
@@ -209,7 +210,8 @@ def offline_route(question):
     if benchmark is None and "брент" in normalized:
         benchmark = "Brent"
     horizon = re.search(r"\b(\d+)\s*(?:месяц|мес\b)", normalized)
-    months = int(horizon[1]) if horizon else 3
+    word_horizon = re.search(r"через\s+(один|два|две|три)\s+месяц", normalized)
+    months = int(horizon[1]) if horizon else ({"один": 1, "два": 2, "две": 2, "три": 3}.get(word_horizon[1], 3) if word_horizon else 3)
     as_of = re.search(r"\b\d{4}-\d{2}-\d{2}\b", normalized)
     return Route(intent=intent, benchmark=benchmark, horizon_months=months if 1 <= months <= 3 else 3,
                  as_of=date.fromisoformat(as_of[0]) if as_of else None,
@@ -397,6 +399,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
             return {"route": Route(intent="research")}
         if fallback.intent == "forecast" and fallback.scenario and automatic_scenario_shock(question) is not None:
             return {"route": fallback}
+        if fallback.intent == "forecast" and re.search(r"через\s+(?:[1-3]|один|два|две|три)\s+месяц", question, re.I):
+            return {"route": fallback}
         if fallback.intent == "forecast" and re.search(r"расч[её]т|рассчита|спрогноз|сдела\w*\s+прогноз", question, re.I):
             return {"route": fallback}
         if web is not None and oil_price_question(question) and (
@@ -557,6 +561,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                 message = f"Исторический расчёт Brent по данным ряда до {prediction['as_of']}."
             else:
                 message = f"Расчёт среднемесячной цены Brent по данным ряда до {prediction['as_of'][:7]}."
+            message += (" Точную будущую цену определить нельзя. Диапазон рассчитан по историческим ошибкам "
+                        "модели и отражает неопределённость, а не гарантированные границы цены.")
             if prediction.get("scenario"):
                 scenario = prediction["scenario"]
                 rows = [f"{point['month'][:7]}: {point['low']:.2f}–{point['high']:.2f} USD/барр"
