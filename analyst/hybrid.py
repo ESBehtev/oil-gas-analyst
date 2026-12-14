@@ -81,8 +81,15 @@ class BM25:
 def local_reranker():
     from sentence_transformers import CrossEncoder
 
-    return CrossEncoder(RERANKER, revision=RERANKER_REVISION, device="cpu",
+    import sys
+    from copy import deepcopy
+
+    model = CrossEncoder(RERANKER, revision=RERANKER_REVISION, device="cpu",
                         max_length=512, automodel_args={"use_safetensors": True})
+    if sys.platform == "darwin":
+        # Avoid SIGBUS on memory-mapped classifier weights on Apple Silicon.
+        model.model.classifier = deepcopy(model.model.classifier)
+    return model
 
 
 def rerank(question, records):

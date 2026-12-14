@@ -25,7 +25,7 @@ from scripts.report_sources import IEA_TITLE, IEA_URL, OPEC_METADATA, iea_highli
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def write_jsonl(path, records):
