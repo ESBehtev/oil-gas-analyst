@@ -14,7 +14,7 @@ from telegram import LinkPreviewOptions, ReplyKeyboardMarkup, Update
 from telegram.constants import ChatAction
 from telegram.ext import Application, CommandHandler, MessageHandler, filters
 
-from .agent import AgentAnswer, HELP_MESSAGE, LiveReports, build_agent, configured_model, run_agent
+from .agent import AgentAnswer, HELP_MESSAGE, PRICE_CLARIFICATION, LiveReports, build_agent, configured_model, run_agent
 from .telemetry import invoke_model
 from .web import EnergyWebSearch
 
@@ -143,6 +143,10 @@ def resolve_followup(question, context):
     """Resolve short follow-ups using only the preceding successful turn."""
     if not context or monotonic() - context["time"] > CONTEXT_TTL_SECONDS:
         return question, None
+    if context.get("answer") == PRICE_CLARIFICATION and re.fullmatch(
+        r"\s*(?:brent|брент|wti|urals|юралс)\s*[?.!]*\s*", question, re.I
+    ):
+        return "Какая последняя цена " + question.strip(" ?!."), None
     if (re.search(r"следующ\w*\s+год", question, re.I) and not BENCHMARK.search(question)
             and not re.search(r"\b(?:eia|iea|opec|опек|нефт\w*|газ\w*)\b", question, re.I)):
         years = set(re.findall(r"\b20\d{2}\b", context.get("question", "")))

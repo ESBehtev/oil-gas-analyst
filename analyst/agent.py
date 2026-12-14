@@ -48,6 +48,20 @@ HELP_MESSAGE = (
     "«Спрогнозируй Brent на 3 месяца». Для прогноза нужны актуальные данные; "
     "сценарный расчёт показывает чувствительность к допущениям, а не гарантированную цену."
 )
+PRICE_CLARIFICATION = (
+    "Уточните, какую цену вы хотите узнать — нефти Brent, WTI, Urals или природного газа? "
+    "Например: «Сколько стоит Brent сегодня?» Для Brent доступно последнее опубликованное "
+    "дневное значение с датой. Текущие котировки WTI, Urals и газа пока не подключены."
+)
+
+
+def ambiguous_price_question(question):
+    return bool(re.fullmatch(
+        r"\s*(?:(?:поищи|найди|покажи)\s+(?:в\s+интернете\s+)?)?(?:(?:какие|какая|каковы|сколько|назови|покажи|какую)\s+)?"
+        r"(?:сейчас\s+)?(?:стоит\s+)?(?:цен[аы]|цены|котировки|стоимость)"
+        r"(?:\s+(?:на|за))?(?:\s+(?:сегодня|сейчас|текущие|актуальные))?[?.!]*\s*", question, re.I))
+
+
 HELP_QUESTION = re.compile(
     r"(?:привет[,!]?\s*)?(?:а\s+)?(?:что\s+(?:ты\s+)?(?:умеешь|можешь)(?:\s+делать)?|"
     r"как(?:\s+тебя)?\s+использовать|как\s+с\s+тобой\s+работать|"
@@ -313,6 +327,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     @graph_step("route")
     def route(state):
         question = state["question"]
+        if ambiguous_price_question(question):
+            return {"route": Route(intent="clarify_price")}
         if HELP_QUESTION.fullmatch(question.strip()):
             return {"route": Route(intent="help")}
         if introductory_answer(question):
@@ -484,12 +500,17 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
             message = introductory_answer(state["question"])
         elif intent == "help":
             message = HELP_MESSAGE
+        elif intent == "clarify_price":
+            message = PRICE_CLARIFICATION
         elif intent == "outside":
             message = "Моя специализация — нефтегазовый рынок."
         elif intent == "fresh" and result.items and result.items[0].title == BRENT_TITLE:
             message = result.items[0].excerpt + " [1]"
             if not result.sufficient:
-                message = "Свежая цена Brent не подтверждена. " + message
+                message = ("Свежая цена Brent не подтверждена. Дневной ряд EIA/FRED обновляется "
+                           "с задержкой, и последнее наблюдение старше пяти дней. " + message +
+                           " Это историческое значение, а не котировка на текущий момент. "
+                           "Для актуальной цены проверьте данные биржи или финансового терминала.")
         elif intent == "fresh" and (web is None or state.get("web_status")):
             message = ("Актуальный веб-источник ещё не подключён." if web is None else state["web_status"])
             if any(item.kind == "report" for item in result.items):
@@ -606,7 +627,7 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     graph.add_node("respond", respond)
     graph.add_edge(START, "route")
     graph.add_conditional_edges("route", lambda state: state["route"].intent,
-                                {"outside": "respond", "help": "respond", "education": "respond", "explain": "reports", "research": "reports",
+                                {"outside": "respond", "help": "respond", "clarify_price": "respond", "education": "respond", "explain": "reports", "research": "reports",
                                  "fresh": "reports", "forecast": "forecast"})
     def after_reports(state):
         if web is None:

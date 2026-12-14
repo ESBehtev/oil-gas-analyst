@@ -70,6 +70,31 @@ class EndToEndTests(unittest.TestCase):
         self.assertFalse(scope_matches("two_issues", [jan, jan]))
         self.assertTrue(scope_matches("two_issues", [jan, mar]))
 
+    def test_current_price_clarification_and_stale_explanation(self):
+        from analyst.agent import PRICE_CLARIFICATION
+        from analyst.telegram_bot import resolve_followup, next_context
+        from analyst.web import BRENT_TITLE
+
+        web = Mock()
+        item = Evidence("web", BRENT_TITLE, "2026-12-08", "https://fred.stlouisfed.org/series/DCOILBRENTEU", "Brent spot за 2026-12-08 — 101.36 USD/барр.")
+        web.search.return_value = Retrieval((item,), False)
+        reports = Mock()
+        reports.search.return_value = Retrieval((), False)
+        graph = build_agent(reports, web=web)
+        for question in ("цены на сегодня", "Поищи в интернете цены на сегодня"):
+            answer = run_agent(question, graph)
+            self.assertEqual(answer.message, PRICE_CLARIFICATION)
+            self.assertEqual(answer.steps, ())
+            resolved, immediate = resolve_followup("Brent", next_context(question, answer))
+            self.assertIsNone(immediate)
+            self.assertIn("Brent", resolved)
+            self.assertIn("цена", resolved)
+        answer = run_agent("цена Brent на сегодня", graph)
+        self.assertIn("задержкой", answer.message)
+        self.assertIn("не котировка на текущий момент", answer.message)
+        self.assertIn("2026-12-08", answer.message)
+        self.assertEqual(answer.evidence, (item,))
+
     def test_graph_examples(self):
         report = Evidence(
             "report",

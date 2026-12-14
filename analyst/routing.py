@@ -153,7 +153,7 @@ def automatic_scenario_shock(question):
 
 
 class Route(BaseModel):
-    intent: Literal["outside", "help", "education", "explain", "research", "fresh", "forecast"]
+    intent: Literal["outside", "help", "clarify_price", "education", "explain", "research", "fresh", "forecast"]
     benchmark: Literal["Brent", "WTI", "Urals"] | None = None
     horizon_months: int = Field(default=3, ge=1, le=3)
     as_of: date | None = None

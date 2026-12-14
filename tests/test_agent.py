@@ -254,8 +254,8 @@ class AgentTests(unittest.TestCase):
         model.with_structured_output.side_effect = [planner, writer]
         planner.invoke.return_value = Route(intent="fresh")
         result = run_agent("Поищи в интернете цены на сегодня", build_agent(self.reports, model, web))
-        self.assertEqual(result.steps, ("reports", "web"))
-        self.reports.search.assert_called()
+        self.assertEqual(result.steps, ())
+        self.assertIn("Уточните", result.message)
         self.assertFalse(result.evidence)
 
     def test_provider_route_and_synthesis_use_returned_source_id(self):
@@ -265,11 +265,11 @@ class AgentTests(unittest.TestCase):
         planner.invoke.return_value = Route(intent="research")
         writer.invoke.return_value = Synthesis(findings=[{"text": "В отчёте указано $82.", "sources": [1]}])
         graph = build_agent(self.reports, model)
-        result = run_agent("Какая цена?", graph)
+        result = run_agent("Какая цена Brent в отчёте?", graph)
         self.assertEqual(result.message, "В отчёте указано $82. [1]")
         self.assertEqual(result.response_mode, "model")
         writer.invoke.return_value = Synthesis(findings=[{"text": "Без источника.", "sources": [2]}])
-        result = run_agent("Какая цена?", graph)
+        result = run_agent("Какая цена Brent в отчёте?", graph)
         self.assertEqual(result.message, "Найдены материалы по запросу.")
         self.assertEqual(result.response_mode, "local")
         planner.invoke.side_effect = TimeoutError
