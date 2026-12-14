@@ -12,6 +12,22 @@ def numbers(text):
     return {Decimal(x.replace(",", ".")) for x in NUMBER.findall(text)}
 
 
+# Publication dates can support a date in the answer, never a market value.
+VALUE = re.compile(
+    r"(?<!\w)(?:\$\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*"
+    r"(?:%|\$|usd\b|долл|процент|млн|млрд|тыс\.|баррел|б/с))", re.I
+)
+
+
+def backed_values(claim, sources):
+    values = {Decimal((a or b).replace(",", ".")) for a, b in VALUE.findall(claim)}
+    if not values:
+        return True
+    content = " ".join(s["excerpt"] for s in sources)
+    content = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "", content)
+    return values <= numbers(content)
+
+
 def checked_findings(synthesis, indexed, russian):
     """Only direct quotations of numeric values are allowed in report synthesis.
 
@@ -30,7 +46,7 @@ def checked_findings(synthesis, indexed, russian):
             continue
         sources = [indexed[i - 1] for i in finding.sources]
         text = " ".join(f"{s['title']} {s['date']} {s['excerpt']}" for s in sources)
-        if not numbers(finding.text) <= numbers(text):
+        if not numbers(finding.text) <= numbers(text) or not backed_values(finding.text, sources):
             continue
         accepted.append(finding)
     return accepted

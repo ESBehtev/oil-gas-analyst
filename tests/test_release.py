@@ -18,6 +18,58 @@ from scripts.index_reports import index_reports
 
 
 class EndToEndTests(unittest.TestCase):
+    def test_compare_two_issues_from_same_publisher(self):
+        from analyst.retrieval import search_scopes, issue_date_range, requested_publisher
+
+        for second in ("STEO за март 2024", "за март 2024", "март 2024"):
+            parts = search_scopes("Сравни цены Brent в STEO за январь 2024 и " + second)
+            self.assertEqual([issue_date_range(q)[0][:7] for q in parts], ["2024-01", "2024-03"])
+            self.assertEqual({requested_publisher(q) for q in parts}, {PUBLISHERS[0][1]})
+
+    def test_comparison_names_missing_issue(self):
+        reports = Mock()
+        item = Evidence("report", "STEO", "2024-01-09", "https://www.eia.gov/jan24.pdf", "Brent $82")
+        reports.search.return_value = Retrieval((item,), True)
+        answer = run_agent("Сравни Brent в STEO за январь 2024 и за март 2030", build_agent(reports))
+        self.assertIn("EIA 2030-03", answer.message)
+        self.assertNotIn("EIA 2024-01", answer.message)
+
+    def test_date_does_not_confirm_a_price(self):
+        from analyst.agent import Synthesis
+        from analyst.grounding import checked_findings
+
+        sources = [dict(title="STEO", date="2024-01-09", excerpt="Brent $82 per barrel.")]
+        synthesis = Synthesis(findings=[
+            dict(text="Цена составила 9 долларов.", sources=[1]),
+            dict(text="Цена составила 82 доллара.", sources=[1]),
+        ])
+        self.assertEqual(checked_findings(synthesis, sources, True), synthesis.findings[1:])
+
+    def test_unsupported_forecasts(self):
+        graph = build_agent(Mock())
+        for end in ("на полтора месяца", "на два квартала", "на -1 месяц", "на один или три месяца",
+                    "на 2 месяца на 2024-2-01", "и WTI на месяц"):
+            with self.subTest(end=end):
+                result = run_agent("Спрогнозируй Брент " + end, graph)
+                self.assertEqual(result.steps, ("forecast",))
+                self.assertIsNone(result.forecast)
+
+    def test_unrelated_report(self):
+        answer = run_agent("Напиши обзор фильмов о космосе", build_agent(Mock()))
+        self.assertEqual(answer.steps, ())
+
+    def test_benchmark_rejects_error_instead_of_expected_refusal(self):
+        from scripts.evaluate_agent import refusal_matches, scope_matches
+
+        error = Mock(message="Поиск недоступен.", forecast=None, evidence=())
+        self.assertFalse(refusal_matches("wrong_issue", error))
+        error.message = "Подтверждённых данных недостаточно."
+        self.assertTrue(refusal_matches("wrong_issue", error))
+        jan = Evidence("report", "STEO", "2024-01-09", "https://www.eia.gov/jan24.pdf", "Brent")
+        mar = Evidence("report", "STEO", "2024-03-12", "https://www.eia.gov/mar24.pdf", "Brent")
+        self.assertFalse(scope_matches("two_issues", [jan, jan]))
+        self.assertTrue(scope_matches("two_issues", [jan, mar]))
+
     def test_graph_examples(self):
         report = Evidence(
             "report",

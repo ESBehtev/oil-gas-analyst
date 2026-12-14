@@ -7,7 +7,7 @@ from math import log1p
 import re
 
 from .contracts import Evidence, Retrieval
-from .retrieval import ReportSearch, report_bounds, requested_publishers, evidence_key
+from .retrieval import ReportSearch, report_bounds, requested_publishers, evidence_key, issue_date_range, issue_month
 from .telemetry import observation, update
 
 
@@ -110,8 +110,11 @@ class HybridReportSearch(ReportSearch):
             update(span, metadata={"candidates": len(lexical)})
         candidates = {}
         scores = defaultdict(float)
+        explicit = issue_date_range(scope)
         for ranking in (dense, lexical):
             for rank, record in enumerate(ranking, 1):
+                if explicit and issue_month(record) != explicit[0][:7]:
+                    continue
                 key = record["id"]
                 candidates.setdefault(key, record)
                 scores[key] += 1 / (RRF_K + rank)

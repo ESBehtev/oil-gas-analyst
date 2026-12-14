@@ -22,7 +22,7 @@ from .grounding import checked_findings
 from .forecast import (SOURCE, StaleForecastData, active_dataset, backtest,
                        load_series, require_fresh_series, selected_points, shift_month, supply_scenario,
                        current_world_crude_supply, SUPPLY_SOURCE, ELASTICITY_SOURCE)
-from .retrieval import LiveReports, issue_date_range, requested_publishers, LABELS, issue_month
+from .retrieval import LiveReports, issue_date_range, requested_publishers, LABELS, issue_month, search_scopes
 from .rag_agent import TableFact, annual_table_fact
 from .presentation import forecast_message
 from .settings import number, request_budget
@@ -201,7 +201,7 @@ def build_report_agent(reports, reviewer, model_name):
     def report(state):
         steps = (*state.get("steps", ()), "reports")
         report_question, _ = split_mixed_question(state["question"])
-        if use_tables and state["route"].intent == "research":
+        if use_tables and state["route"].intent == "research" and len(search_scopes(report_question)) == 1:
             try:
                 with observation("report-table-lookup") as span:
                     fact = annual_table_fact(report_question, reports.client)
@@ -226,7 +226,7 @@ def build_report_agent(reports, reviewer, model_name):
         question, _ = split_mixed_question(state["question"])
         pinned_issue = issue_date_range(question)
         items = result.items
-        if pinned_issue:
+        if pinned_issue and len(search_scopes(question)) == 1:
             start = pinned_issue[0]
             items = tuple(item for item in items if issue_month(asdict(item)) == start[:7])
         try:
@@ -369,7 +369,7 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
             if not 1 <= horizon <= 3:
                 return {"steps": ("forecast",), "status": "Доступен горизонт прогноза от 1 до 3 месяцев."}
             plan = plan.model_copy(update={"horizon_months": horizon})
-        if plan.benchmark != "Brent":
+        if plan.benchmark != "Brent" or re.search(r"\b(?:wti|urals|юралс)\b", state["question"], re.I):
             return {"steps": ("forecast",), "status":
                     "Уточните сорт нефти. Могу рассчитать только Brent на 1–3 месяца."}
         assumptions = scenario_inputs(state["question"]) if plan.scenario else None
@@ -570,9 +570,26 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                 and not re.search(r"\b(?:спг|lng)\s*(?:[—–-]\s*)?(?:это\s*)?\(?\s*сжиженн\w*\s+природн\w*\s+газ", message, re.I)):
             message = ("СПГ — сжиженный природный газ: его охлаждают, чтобы уменьшить объём "
                        "и перевозить, в том числе морем.\n\n" + message)
-        publishers = requested_publishers(split_mixed_question(state["question"])[0])
+        report_question, _ = split_mixed_question(state["question"])
+        publishers = requested_publishers(report_question)
+        scopes = search_scopes(report_question)
+        if intent == "research" and len(scopes) > 1:
+            for scope in scopes:
+                bounds = issue_date_range(scope)
+                if not bounds:
+                    continue
+                month = bounds[0][:7]
+                names = requested_publishers(scope)
+                label = LABELS[names[0]] if len(names) == 1 else ""
+                if not any(item.kind == "report" and issue_month(asdict(item)) == month
+                           and (not label or label.lower() + "." in item.locator.lower())
+                           for item in result.items):
+                    issue = f"{label} {month}".strip()
+                    message += f"\n\nНет подтверждения из выпуска {issue}."
         if len(publishers) > 1:
             for publisher in publishers:
+                if any(issue_date_range(s) and publisher in requested_publishers(s) for s in scopes):
+                    continue
                 label = LABELS[publisher]
                 if not any(item.kind == "report" and label.lower() + "." in item.locator.lower()
                            for item in result.items):

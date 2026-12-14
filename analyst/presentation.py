@@ -10,6 +10,8 @@ def forecast_message(prediction, historical):
         message = f"Расчёт среднемесячной цены Brent по данным ряда до {prediction['as_of'][:7]}."
     if prediction["points"]:
         message += f" Первый прогнозный месяц — {prediction['points'][0]['month'][:7]}."
+        if len(prediction["points"]) > 1:
+            message += f" Последний месяц расчёта — {prediction['points'][-1]['month'][:7]}."
     message += (
         " Точную будущую цену определить нельзя. Диапазон рассчитан по историческим ошибкам "
         "модели и отражает неопределённость, а не гарантированные границы цены."

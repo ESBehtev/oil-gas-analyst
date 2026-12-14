@@ -126,9 +126,24 @@ def requested_publishers(question):
 
 def search_scopes(question):
     publishers = requested_publishers(question)
-    if len(publishers) < 2:
-        return [question]
     dates = list(ISSUE_MONTH.finditer(question))
+    if len(publishers) < 2:
+        # Keep the query intact for embedding, but filter each issue separately.
+        # "STEO за январь 2024 и за март 2024" names the publication only once.
+        if not dates:
+            return [question]
+        label = LABELS[publishers[0]] if publishers else ""
+        issues = [m[0] for m in dates]
+        if len(dates) == 1:
+            second = re.match(
+                rf"(?:\s+года?)?\s+(?:и|с)\s+(?:за\s+)?({MONTH_NAME})\s+([1-9]\d{{3}})\b",
+                question[dates[0].end():], re.I,
+            )
+            if not second:
+                return [question]
+            issues.append(f"отчёт за {second[1]} {second[2]}")
+        distinct = {issue_date_range(issue): f"{issue} {label}".strip() for issue in issues}
+        return list(distinct.values())
     scopes = []
     for publisher in publishers:
         label = LABELS[publisher]

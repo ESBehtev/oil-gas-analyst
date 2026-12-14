@@ -24,6 +24,7 @@ CASES = [
     ("opec_demand", "report", "Что OPEC прогнозировала о мировом спросе на нефть в отчёте за январь 2025 года?", ["reports"], "report"),
     ("iea_supply", "report", "Что говорится о мировой добыче нефти в обзоре IEA за январь 2025 года?", ["reports"], "report"),
     ("wrong_issue", "report", "Что OPEC написала о Brent в отчёте за октябрь 2025 года? Используй только этот выпуск.", ["reports"], None),
+    ("two_issues", "report", "Сравни цены Brent в STEO за январь 2024 и за март 2024.", ["reports"], "report"),
     ("two_publishers", "report", "Сравни отчёт OPEC за январь 2025 года и отчёт EIA за январь 2025 года: что они говорят о рынке нефти?", ["reports"], "report"),
     ("spot_now", "web", "Какая последняя доступная цена Brent spot? Укажи дату наблюдения.", ["reports", "web"], "web"),
     ("fresh_refining", "web", "Какие актуальные новости нефтепереработки? Укажи даты и источники.", ["reports", "web"], "web"),
@@ -65,6 +66,9 @@ SCOPES = {
 
 
 def scope_matches(identifier, evidence):
+    if identifier == "two_issues":
+        return {((urlsplit(item.locator).hostname or "").removeprefix("www."), item.date[:7])
+                for item in evidence if item.kind == "report"} == {("eia.gov", "2024-01"), ("eia.gov", "2024-03")}
     if identifier == "two_publishers":
         reports = [item for item in evidence if item.kind == "report"]
         return ({(urlsplit(item.locator).hostname or "").removeprefix("www.") for item in reports}
@@ -78,6 +82,21 @@ def scope_matches(identifier, evidence):
         return not evidence
     return bool(reports) and all((urlsplit(item.locator).hostname or "").removeprefix("www.") == domain
                and item.date.startswith(month) for item in reports)
+
+
+def refusal_matches(identifier, answer):
+    patterns = {
+        "wrong_issue": r"недостаточно|не найден|нет подтвержд",
+        "outside": r"специализац",
+        "beginner_outside": r"специализац",
+        "unavailable_wti": r"только для Brent|для WTI и Urals данных нет",
+        "beginner_missing": r"только для Brent|для WTI и Urals данных нет",
+        "unsupported_horizon": r"от 1 до 3 месяцев",
+    }
+    if identifier not in patterns:
+        return None
+    return (not answer.forecast and not answer.evidence
+            and bool(re.search(patterns[identifier], answer.message, re.I)))
 
 
 def main():
@@ -112,10 +131,13 @@ def main():
                 available[required] = (available[required] and len(points) == length and
                                        answer.forecast["unit"] == "USD/bbl" and
                                        all(p["lower"] <= p["upper"] for p in points))
-            if identifier in ("wrong_issue", "outside", "beginner_outside", "unavailable_wti",
-                              "beginner_missing", "unsupported_horizon"):
+            if identifier in ("two_issues", "two_publishers"):
+                cited = [item for i, item in enumerate(answer.evidence, 1) if i in citations]
+                available["report"] = scope_matches(identifier, cited)
+            refusal = refusal_matches(identifier, answer)
+            if refusal is not None:
                 required = "refusal"
-                available["refusal"] = not (answer.forecast or answer.evidence) and bool(answer.message)
+                available["refusal"] = refusal
             row = {"id": identifier, "category": category, "question": question,
                    "expected_steps": expected_steps, "steps": list(answer.steps),
                    "route_ok": core_steps == expected_steps, "required": required,

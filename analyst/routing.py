@@ -28,7 +28,13 @@ NEWS = re.compile(
 
 
 def report_request(question):
-    return bool(REPORT.search(question) or issue_date_range(question))
+    if not REPORT.search(question):
+        return bool(issue_date_range(question))
+    return bool(
+        re.search(r"\b(?:steo|momr|omr|eia|iea|opec|мэа|опек|lng|спг|брент)\b", question, re.I)
+        or classify(question) != "outside" or issue_date_range(question)
+        or re.search(r"добыч|баррел|бензин|топлив|сланц|энерги|спрос", question, re.I)
+    )
 
 
 def split_mixed_question(question):
@@ -82,6 +88,10 @@ def requested_horizon(question):
         or re.search(r"\d+\s*(?:[.,–—-]|или|и)\s*\d+\s*мес", question, re.I)
     ):
         return 0
+    if re.search(r"\b(?:полтора|полторы|несколько|пару|\w+\s+или\s+\w+)\s+месяц"
+                 r"|\b(?:на|через)\s+(?:\d+|два|три|четыре)\s+квартал"
+                 r"|\b(?:на|через)\s+-\d+\s*мес", question, re.I):
+        return 0
     if values:
         return values[0]
     if re.search(r"\b(?:на|через)\s+(?:один\s+)?квартал\b", question, re.I):
@@ -95,6 +105,8 @@ def time_error(question):
     dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", question)
     if len(set(dates)) > 1:
         return "Укажите одну дату среза в формате ГГГГ-ММ-01."
+    if re.search(r"\b\d{4}-\d{1,2}-\d{1,2}\b", re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "", question)):
+        return "Проверьте дату среза. Нужна дата вида ГГГГ-ММ-01."
     if dates:
         try:
             if date.fromisoformat(dates[0]).day != 1:
@@ -151,6 +163,8 @@ class Route(BaseModel):
 def offline_route(question):
     normalized = question.casefold()
     intent = classify(question)
+    if "брент" in normalized:
+        intent = classify(normalized.replace("брент", "brent"))
     if re.search(r"\b(?:спг|lng)\b", normalized) and intent == "outside":
         intent = "research"
     future_horizon = bool(
