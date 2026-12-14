@@ -417,7 +417,7 @@ class LocalReportSearch:
 class LiveReports:
     def __init__(self, url=None):
         self.client = Qdrant(url or os.getenv("QDRANT_URL") or QDRANT_URL)
-        self.hybrid_mode = os.getenv("RAG_HYBRID", "0")
+        self.hybrid_mode = os.getenv("RAG_HYBRID", "1")
         self.rerank_on_retry = self.hybrid_mode == "retry"
         self.embedder = None
         self.searchers = {}

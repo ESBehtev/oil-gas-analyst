@@ -20,10 +20,10 @@ def extract_report(path, *, title, date, url):
     source_hash = hashlib.sha256(content).hexdigest()
     for page_number, page in enumerate(PdfReader(BytesIO(content)).pages, start=1):
         words = (page.extract_text() or "").split()
-        for start in range(0, len(words), 260):
+        for start in range(0, len(words), 320):
             excerpt = " ".join(words[start:start + 320])
             yield ReportChunk(
-                id=f"{source_hash}:v1:{page_number}:{start}",
+                id=f"{source_hash}:v2:{page_number}:{start}",
                 page=page_number,
                 evidence=Evidence("report", title, date, f"{url}#page={page_number}", excerpt),
             )
