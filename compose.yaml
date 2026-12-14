@@ -1,6 +1,10 @@
 services:
   analyst:
-    build: .
+    build:
+      context: .
+      target: analyst
+      args:
+        GIT_SHA: ${GIT_SHA:-local}
     restart: unless-stopped
     depends_on:
       - qdrant
@@ -25,6 +29,8 @@ services:
     build:
       context: .
       target: telegram
+      args:
+        GIT_SHA: ${GIT_SHA:-local}
     profiles: [telegram]
     restart: unless-stopped
     depends_on:

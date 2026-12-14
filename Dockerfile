@@ -24,10 +24,11 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 CMD ["streamlit", "run", "ui.py", "--server.address=0.0.0.0", "--server.headless=true"]
 
 FROM ui AS telegram
-USER root
-RUN pip install --no-cache-dir 'python-telegram-bot==22.8'
-USER analyst
+ARG GIT_SHA=local
+LABEL org.opencontainers.image.revision=$GIT_SHA
 HEALTHCHECK NONE
 CMD ["python", "-m", "analyst.telegram_bot"]
 
 FROM ui AS analyst
+ARG GIT_SHA=local
+LABEL org.opencontainers.image.revision=$GIT_SHA

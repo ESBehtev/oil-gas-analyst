@@ -17,15 +17,19 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from .contracts import Evidence, Retrieval, Search
+from .contracts import Evidence, Retrieval, Search, ForecastSeries, ForecastPoint
+from .grounding import checked_findings
 from .forecast import (SOURCE, StaleForecastData, active_dataset, backtest,
                        load_series, require_fresh_series, selected_points, shift_month, supply_scenario,
                        current_world_crude_supply, SUPPLY_SOURCE, ELASTICITY_SOURCE)
-from .retrieval import LiveReports, issue_date_range
+from .retrieval import LiveReports, issue_date_range, requested_publishers, LABELS, issue_month
 from .rag_agent import TableFact, annual_table_fact
+from .presentation import forecast_message
+from .settings import number, request_budget
 from .telemetry import graph_step, invoke_model, observation, update
 from .web import BRENT_TITLE, oil_price_question
-from .workflow import classify
+from .routing import (Route, automatic_scenario_shock, offline_route, scenario_inputs,
+                      split_mixed_question, report_request, requested_horizon, time_error)
 
 
 logger = logging.getLogger(__name__)
@@ -80,53 +84,6 @@ def is_concept_question(question):
     explain = re.search(r"что\s+такое|что\s+(?:означает|значит)|объясни|поясни|расскажи\s+(?:простыми\s+словами\s+)?(?:что|как|почему|про|о|об)|чем.{0,60}отлича|в\s+ч[её]м\s+разниц|какие\s+бывают|какие.{0,40}виды|зачем|почему|как.{0,45}(?:работа|устро|формиру|влия|добыва|перерабат)|простыми\s+словами", question, re.I)
     specific = re.search(r"сегодня|сейчас|текущ|последн|недавн|новост|актуальн|\b20\d{2}\b|отч[её]т|статистик|прогноз|рассчита|сколько\s+стоит|куда.{0,30}экспорт|направлени\w*\s+экспорт|\d+\s*(?:%|млн|баррел)", question, re.I)
     return bool(topic and explain and not specific)
-SHOCK_PATTERN = (r"(?:сокращени\w*\s+(?:миров\w*\s+)?добыч\w*|снижени\w*\s+(?:миров\w*\s+)?добыч\w*|"
-                 r"добыч\w*\s+(?:сократ\w*|сниз\w*))\s+на\s+"
-                 r"(\d+(?:[.,]\d+)?)\s*млн\s*(?:барр\w*|б)(?:\s*/\s*с|\s+в\s+сутки|\s+в\s+день)")
-
-
-
-def split_mixed_question(question):
-    """Split an explicit report/news comparison while preserving the report issue."""
-    if not re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I):
-        return question, None
-    match = re.search(r"\s+(?:с|и|а также)\s+((?:(?:актуальн\w*|последн\w*|свеж\w*)\s+новост\w*|(?:цен\w*|котиров\w*)\s+(?:на\s+)?(?:brent|брент)\s+(?:сейчас|сегодня)|(?:данн\w*|информаци\w*)\s+(?:из\s+)?(?:интернет\w*|веб\w*)).*)", question, re.I)
-    if not match:
-        return question, None
-    return question[:match.start()].strip(), match.group(1).strip()
-
-
-def scenario_inputs(question):
-    """Parse explicitly labelled assumptions; never infer a causal coefficient."""
-    number = r"(\d+(?:[.,]\d+)?)"
-    patterns = (
-        SHOCK_PATTERN,
-        r"базовая\s+добыча\s*[:=]?\s*" + number + r"\s*млн\s*(?:барр\w*|б)(?:\s*/\s*с|\s+в\s+сутки)\s+за\s+(\d{4}-\d{2})",
-        r"суммарная\s+эластичность\s*[:=]?\s*" + number + r"\s*[-–—]\s*" + number,
-    )
-    matches = [list(re.finditer(pattern, question, re.I)) for pattern in patterns]
-    if any(len(group) != 1 for group in matches):
-        return None
-    shock, baseline, elasticity = (group[0] for group in matches)
-    if re.search(r"\s+(?:и|или)\s+на\s+\d+(?:[.,]\d+)?\s*млн", question[shock.end():], re.I):
-        return None
-    number_value = lambda value: float(value.replace(",", "."))
-    return (number_value(shock[1]), number_value(baseline[1]), baseline[2],
-            number_value(elasticity[1]), number_value(elasticity[2]))
-
-
-def automatic_scenario_shock(question):
-    if re.search(r"базов\w*\s+добыч|эластичност|\b(?:и|или)\s+на\s+\d", question, re.I):
-        return None
-    found = re.findall(SHOCK_PATTERN, question, re.I)
-    return float(found[0].replace(",", ".")) if len(found) == 1 else None
-
-class Route(BaseModel):
-    intent: Literal["outside", "help", "education", "explain", "research", "fresh", "forecast"]
-    benchmark: Literal["Brent", "WTI", "Urals"] | None = None
-    horizon_months: int = Field(default=3, ge=1, le=3)
-    as_of: date | None = None
-    scenario: bool = False
 
 
 class Finding(BaseModel):
@@ -154,7 +111,7 @@ class AgentAnswer:
     message: str
     steps: tuple[str, ...]
     evidence: tuple[Evidence, ...] = ()
-    forecast: dict | None = None
+    forecast: ForecastSeries | None = None
     response_mode: Literal["local", "model"] = "local"
 
 
@@ -179,44 +136,13 @@ class State(TypedDict, total=False):
     route: Route
     steps: tuple[str, ...]
     retrieval: Retrieval
-    forecast: dict
+    forecast: ForecastSeries
     status: str
     web_status: str
     error_type: str
     retry_query: str
     table_fact: TableFact
     answer: AgentAnswer
-
-
-def offline_route(question):
-    normalized = question.casefold()
-    intent = classify(question)
-    if re.search(r"\b(?:спг|lng)\b", normalized) and intent == "outside":
-        intent = "research"
-    future_horizon = re.search(r"через\s+(?:[1-3]|один|два|две|три)\s+(?:месяц\w*|мес\b)", normalized)
-    if (re.search(r"\bbrent\b|брент", normalized) and
-            (re.search(r"прогноз|спрогноз|рассчита|расч[её]т", normalized) or future_horizon) and
-            re.search(r"месяц|\bмес\b", normalized)):
-        intent = "forecast"
-    if re.search(SHOCK_PATTERN, normalized, re.I) and re.search(r"\bbrent\b|брент", normalized):
-        intent = "forecast"
-    if issue_date_range(question) or (
-        intent == "forecast" and re.search(r"отч[её]т|выпуск|\beia\b|\bsteo\b", normalized)
-    ):
-        intent = "research"
-    elif intent == "forecast" and re.search(r"сегодня|сейчас|новост", normalized):
-        intent = "fresh"
-    benchmark = next((name for name in ("Brent", "WTI", "Urals") if name.lower() in normalized), None)
-    if benchmark is None and "брент" in normalized:
-        benchmark = "Brent"
-    horizon = re.search(r"\b(\d+)\s*(?:месяц|мес\b)", normalized)
-    word_horizon = re.search(r"через\s+(один|два|две|три)\s+месяц", normalized)
-    months = int(horizon[1]) if horizon else ({"один": 1, "два": 2, "две": 2, "три": 3}.get(word_horizon[1], 3) if word_horizon else 3)
-    as_of = re.search(r"\b\d{4}-\d{2}-\d{2}\b", normalized)
-    return Route(intent=intent, benchmark=benchmark, horizon_months=months if 1 <= months <= 3 else 3,
-                 as_of=date.fromisoformat(as_of[0]) if as_of else None,
-                 scenario=bool(re.search(r"если|при условии|сценари|\d+\s*%|сокращени\w*\s+добыч|снижени\w*\s+добыч", normalized) or re.search(SHOCK_PATTERN, normalized) or
-                               horizon and not 1 <= months <= 3))
 
 
 def calculate_brent(route, dataset=None, *, today=None):
@@ -229,7 +155,7 @@ def calculate_brent(route, dataset=None, *, today=None):
     else:
         require_fresh_series(months, today=today)
     methods, bounds, _ = backtest(prices)
-    points = []
+    points: list[ForecastPoint] = []
     for horizon, method, value, low, high in selected_points(prices, methods, bounds):
         if horizon > route.horizon_months:
             break
@@ -253,7 +179,7 @@ def configured_model():
     from langchain_openai import ChatOpenAI
 
     return ChatOpenAI(model=name, api_key=key, base_url=os.getenv("LLM_BASE_URL") or None,
-                      max_tokens=MAX_MODEL_OUTPUT_TOKENS, timeout=30, max_retries=0)
+                      max_tokens=MAX_MODEL_OUTPUT_TOKENS, timeout=number("LLM_TIMEOUT_SECONDS", 30, 1, 120), max_retries=0)
 
 
 def indexed_evidence(items):
@@ -274,10 +200,11 @@ def build_report_agent(reports, reviewer, model_name):
     @graph_step("qdrant-retrieval")
     def report(state):
         steps = (*state.get("steps", ()), "reports")
+        report_question, _ = split_mixed_question(state["question"])
         if use_tables and state["route"].intent == "research":
             try:
                 with observation("report-table-lookup") as span:
-                    fact = annual_table_fact(state["question"], reports.client)
+                    fact = annual_table_fact(report_question, reports.client)
                     update(span, metadata={"matched": fact is not None})
                 if fact:
                     return {"steps": (*steps, "reports-table"),
@@ -285,7 +212,7 @@ def build_report_agent(reports, reviewer, model_name):
             except (OSError, RuntimeError, ValueError, PdfReadError) as error:
                 logger.warning("STEO table unavailable (%s)", type(error).__name__)
         try:
-            result = reports.search(state["question"])
+            result = reports.search(report_question)
         except (OSError, RuntimeError, ValueError) as error:
             logger.warning("STEO unavailable (%s)", type(error).__name__)
             return {"steps": steps, "status": "Поиск по индексу отраслевых отчётов недоступен.",
@@ -300,8 +227,8 @@ def build_report_agent(reports, reviewer, model_name):
         pinned_issue = issue_date_range(question)
         items = result.items
         if pinned_issue:
-            start, end = pinned_issue
-            items = tuple(item for item in items if start <= item.date < end)
+            start = pinned_issue[0]
+            items = tuple(item for item in items if issue_month(asdict(item)) == start[:7])
         try:
             verdict = invoke_model(reviewer, [
                 ("system", "Оцени, отвечают ли выдержки на все существенные части исходного вопроса. "
@@ -339,7 +266,7 @@ def build_report_agent(reports, reviewer, model_name):
         previous = state["retrieval"]
         try:
             query = state["retry_query"]
-            scope = state["question"]
+            scope, _ = split_mixed_question(state["question"])
             if isinstance(reports, LiveReports) and query != scope:
                 found = retry_search(query, scope_question=scope)
             else:
@@ -349,7 +276,7 @@ def build_report_agent(reports, reviewer, model_name):
             return {"steps": steps, "retry_query": "", "error_type": type(error).__name__}
         pages = {}
         for item in (*found.items, *previous.items):
-            pages.setdefault(item.locator, item)
+            pages.setdefault((item.locator, item.excerpt if "iea.org/" in item.locator else ""), item)
         return {"steps": steps, "retry_query": "",
                 "retrieval": Retrieval(tuple(pages.values())[:6], False)}
 
@@ -393,10 +320,10 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
         if is_concept_question(question):
             return {"route": Route(intent="explain")}
         fallback = offline_route(question)
-        mixed = bool(re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I) and
-                     re.search(r"новост|интернет|веб|актуальн|сегодня|сейчас|web|latest", question, re.I))
-        if mixed:
+        if report_request(question):
             return {"route": Route(intent="research")}
+        if fallback.intent == "forecast" and requested_horizon(question) is not None:
+            return {"route": fallback}
         if fallback.intent == "forecast" and fallback.scenario and automatic_scenario_shock(question) is not None:
             return {"route": fallback}
         if fallback.intent == "forecast" and re.search(r"через\s+(?:[1-3]|один|два|две|три)\s+месяц", question, re.I):
@@ -434,12 +361,17 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     @graph_step("brent-forecast")
     def forecast(state):
         plan = state["route"]
-        requested_horizon = re.search(r"\b(\d+)\s*(?:месяц|мес\b)", state["question"], re.I)
-        if requested_horizon and not 1 <= int(requested_horizon[1]) <= 3:
-            return {"steps": ("forecast",), "status": "Доступен горизонт прогноза от 1 до 3 месяцев."}
+        problem = time_error(state["question"])
+        if problem:
+            return {"steps": ("forecast",), "status": problem}
+        horizon = requested_horizon(state["question"])
+        if horizon is not None:
+            if not 1 <= horizon <= 3:
+                return {"steps": ("forecast",), "status": "Доступен горизонт прогноза от 1 до 3 месяцев."}
+            plan = plan.model_copy(update={"horizon_months": horizon})
         if plan.benchmark != "Brent":
             return {"steps": ("forecast",), "status":
-                    "Доступен исторический расчёт Brent на 1–3 месяца."}
+                    "Уточните сорт нефти. Могу рассчитать только Brent на 1–3 месяца."}
         assumptions = scenario_inputs(state["question"]) if plan.scenario else None
         shock_auto = automatic_scenario_shock(state["question"]) if plan.scenario and assumptions is None else None
         if plan.scenario and assumptions is None and (shock_auto is None or plan.as_of):
@@ -481,18 +413,28 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     def search_web(state):
         steps = (*state.get("steps", ()), "web")
         current = state.get("retrieval", Retrieval((), False))
-        if not current.sufficient:
+        fresh = state["route"].intent == "fresh"
+        price = fresh and bool(re.search(r"цен|котиров|price|quote|стоит", state["question"], re.I))
+        if not current.sufficient or price:
             current = Retrieval((), False)
         try:
             _, web_question = split_mixed_question(state["question"])
             result = web.search(web_question or state["question"])
         except (OSError, RuntimeError, ValueError) as error:
             logger.warning("Web search unavailable (%s)", type(error).__name__)
-            return {"steps": steps, "web_status": "Веб-поиск недоступен.",
+            return {"steps": steps, "retrieval": current, "web_status": "Веб-поиск недоступен.",
                     "error_type": type(error).__name__}
-        return {"steps": steps, "retrieval":
-                Retrieval(current.items + result.items, result.sufficient or current.sufficient),
-                "web_status": "" if result.sufficient else "Веб-поиск не подтвердил актуальные сведения."}
+        if fresh and (result.sufficient or price):
+            # For a spot quote only the dated daily series is eligible.
+            merged = result
+        elif result.sufficient:
+            merged = Retrieval(current.items + result.items, True)
+        else:
+            merged = current
+        status = "" if result.sufficient else "Веб-поиск не подтвердил актуальные сведения."
+        if price and re.search(r"\b(?:wti|urals|юралс)\b", state["question"], re.I):
+            status = "Текущая котировка доступна только для Brent spot. Для WTI и Urals данных нет."
+        return {"steps": steps, "retrieval": merged, "web_status": status}
 
     @graph_step("respond")
     def respond(state):
@@ -557,29 +499,7 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
         elif state.get("table_fact") and "web" not in steps:
             message = state["table_fact"].render()
         elif prediction:
-            if state["route"].as_of is not None:
-                message = f"Исторический расчёт Brent по данным ряда до {prediction['as_of']}."
-            else:
-                message = f"Расчёт среднемесячной цены Brent по данным ряда до {prediction['as_of'][:7]}."
-            message += (" Точную будущую цену определить нельзя. Диапазон рассчитан по историческим ошибкам "
-                        "модели и отражает неопределённость, а не гарантированные границы цены.")
-            if prediction.get("scenario"):
-                scenario = prediction["scenario"]
-                rows = [f"{point['month'][:7]}: {point['low']:.2f}–{point['high']:.2f} USD/барр"
-                        for point in scenario["points"]]
-                message += ("\n\nУсловный сценарий: " + "; ".join(rows) +
-                            f". Сокращение {scenario['reduction_mbd']} млн барр./сутки относительно "
-                            f"базовой добычи {scenario['baseline_mbd']} млн барр./сутки "
-                            f"за {scenario['baseline_month']}; суммарная эластичность "
-                            f"{scenario['elasticity_range'][0]}–{scenario['elasticity_range'][1]}. " +
-                            ("База: EIA STEO, мировая добыча сырой нефти; значения эластичности 0,20 и 0,26 — "
-                             "две иллюстративные калибровки по исследованию ФРС, не границы доверительного интервала. "
-                             f"Источники: {SUPPLY_SOURCE} ; {ELASTICITY_SOURCE}. "
-                             if scenario.get("automatic") else "Допущения заданы пользователем. ") +
-                            "Сокращение мировой добычи считается "
-                            "чистым шоком и постоянным на всём горизонте; "
-                            "диапазон отражает только чувствительность к эластичности, не вероятность "
-                            "и не проверенный причинный прогноз. Запасы и другие шоки не учтены.")
+            message = forecast_message(prediction, state["route"].as_of is not None)
         elif result.sufficient and result.items:
             message = "Найдены материалы по запросу."
             if writer:
@@ -616,14 +536,16 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                              "Повтори выводы строго на русском, сохрани цифры и номера источников."),
                             ("human", payload),
                         ], name="retry-answer-language", model_name=model_name)
-                    if synthesis and all(1 <= i <= len(indexed) for finding in synthesis.findings
-                                         for i in finding.sources) and (
-                        not russian_question or
-                        all(RUSSIAN_WORD.search(finding.text) for finding in synthesis.findings)
-                    ):
+                    findings = checked_findings(synthesis, indexed, russian_question)
+                    if findings:
                         message = "\n\n".join(f"{finding.text} " +
                                               " ".join(f"[{i}]" for i in finding.sources)
-                                              for finding in synthesis.findings)
+                                              for finding in findings)
+                        cited = {i for finding in findings for i in finding.sources}
+                        for kind, label in (("report", "отчёту"), ("web", "веб-источникам")):
+                            if any(row["kind"] == kind for row in indexed) and not any(
+                                    indexed[i - 1]["kind"] == kind for i in cited):
+                                message += f"\n\nНет подтверждённого вывода по {label}. См. выдержки ниже."
                         if any(
                             "previous forecast" in item.excerpt.casefold()
                             and "percentage change" in item.excerpt.casefold()
@@ -635,8 +557,11 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                 except Exception as error:
                     logger.warning("Model synthesis unavailable (%s)", type(error).__name__)
         else:
-            message = state.get("status", "Подтверждённых данных недостаточно.")
+            message = state.get("status") or "Подтверждённых данных недостаточно."
         if intent == "research" and "web" in steps:
+            if report_request(state["question"]) and not any(e.kind == "report" for e in result.items) and not state.get("status"):
+                message += "\n\nВ запрошенном отчёте подтверждения не найдено."
+
             if state.get("status") and result.sufficient and any(item.kind == "web" for item in result.items):
                 message += "\n\n" + state["status"]
             if state.get("web_status"):
@@ -645,6 +570,13 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                 and not re.search(r"\b(?:спг|lng)\s*(?:[—–-]\s*)?(?:это\s*)?\(?\s*сжиженн\w*\s+природн\w*\s+газ", message, re.I)):
             message = ("СПГ — сжиженный природный газ: его охлаждают, чтобы уменьшить объём "
                        "и перевозить, в том числе морем.\n\n" + message)
+        publishers = requested_publishers(split_mixed_question(state["question"])[0])
+        if len(publishers) > 1:
+            for publisher in publishers:
+                label = LABELS[publisher]
+                if not any(item.kind == "report" and label.lower() + "." in item.locator.lower()
+                           for item in result.items):
+                    message += f"\n\nДля {label} подходящего выпуска или фрагмента не найдено."
         evidence = explanation_sources if intent == "explain" and explanation_sources is not None else (() if intent == "explain" else result.items)
         if reviewer is not None and intent == "research" and not result.sufficient:
             evidence = ()
@@ -658,15 +590,18 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     graph.add_edge(START, "route")
     graph.add_conditional_edges("route", lambda state: state["route"].intent,
                                 {"outside": "respond", "help": "respond", "education": "respond", "explain": "reports", "research": "reports",
-                                 "fresh": "web" if web is not None else "reports", "forecast": "forecast"})
+                                 "fresh": "reports", "forecast": "forecast"})
     def after_reports(state):
+        if web is None:
+            return "respond"
+        if state["route"].intent == "fresh":
+            return "web"
         if state["route"].intent != "research":
             return "respond"
         question = state["question"]
-        mixed = bool(re.search(r"отч[её]т|\b(?:steo|momr|omr)\b", question, re.I) and
-                     re.search(r"новост|интернет|веб|актуальн|сегодня|сейчас|web|latest", question, re.I))
-        if web is not None and (mixed or (not issue_date_range(question) and
-                                not state.get("retrieval", Retrieval((), False)).sufficient)):
+        _, extra = split_mixed_question(question)
+        if extra or (not report_request(question) and
+                     not state.get("retrieval", Retrieval((), False)).sufficient):
             return "web"
         return "respond"
 
@@ -674,13 +609,7 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
     if web is not None:
         graph.add_node("web", search_web)
         destinations["web"] = "web"
-        graph.add_conditional_edges(
-            "web",
-            lambda state: "reports" if state["route"].intent == "fresh" and
-            state.get("web_status") and not oil_price_question(state["question"]) and
-            not re.search(r"цен|котиров|price|quote", state["question"], re.I) else "respond",
-            {"reports": "reports", "respond": "respond"},
-        )
+        graph.add_edge("web", "respond")
     graph.add_conditional_edges("reports", after_reports, destinations)
     graph.add_edge("forecast", "respond")
     graph.add_edge("respond", END)
@@ -694,7 +623,7 @@ def run_agent(question, graph, *, channel="cli"):
     request_id = uuid4().hex
     started = monotonic()
     usage = RequestUsage()
-    with observation("oil-gas-analyst", as_type="agent",
+    with request_budget(), observation("oil-gas-analyst", as_type="agent",
                      metadata={"channel": channel, "prompt_version": PROMPT_VERSION}) as span:
         if span is not None:
             request_id = span.trace_id

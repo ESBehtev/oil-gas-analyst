@@ -1,6 +1,7 @@
 """Dated energy releases and published daily Brent prices from EIA/FRED."""
 import csv
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from .iea import iea_highlights
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
 from html import unescape
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 from xml.etree import ElementTree
 
+from .settings import remaining
 from .contracts import Evidence, Retrieval
 
 
@@ -30,7 +32,8 @@ OTHER_BENCHMARK = re.compile(r"\b(?:wti|urals|юралс)\b", re.I)
 PRICE = re.compile(r"цен[аыуеой]|котиров|сколько\s+(?:\w+\s+){0,2}стоит|стоимост|\bprices?\b|\bquote\b", re.I)
 TOPICS = (
     (r"\b(?:brent|брент\w*)\b", r"\bbrent\b"),
-    (r"\b(?:wti|urals)\b|\bюралс\b", r"\b(?:wti|urals|west texas intermediate)\b"),
+    (r"\bwti\b", r"\b(?:wti|west texas intermediate)\b"),
+    (r"\b(?:urals|юралс)\b", r"\burals\b"),
     (r"\bспг\b|сжиж\w*\s+природн\w*\s+газ|\blng\b", r"\blng\b|liquefied natural gas"),
     (r"переработ|\bнпз\b|\brefiner", r"refiner|refining"),
     (r"газ\w*\s+(?:в\s+)?хранилищ|запас\w*\s+газ|\bgas storage\b", r"natural gas (?:inventor|storage)"),
@@ -49,7 +52,9 @@ def oil_price_question(question):
 
 
 def download(url):
-    with urlopen(url, timeout=12) as response:
+    with urlopen(url, timeout=remaining(12)) as response:
+        if urlsplit(response.geturl()).hostname != urlsplit(url).hostname:
+            raise ValueError("Unexpected source domain.")
         payload = response.read(MAX_BYTES + 1)
     if len(payload) > MAX_BYTES:
         raise ValueError("Energy data response is too large.")
@@ -118,19 +123,28 @@ def tavily_search(key, question, today):
             json={"query": question[:400], "topic": "news", "search_depth": "basic",
                   "max_results": 6, "time_range": "month", "include_published_date": True,
                   "auto_parameters": False,
-                  "include_domains": SEARCH_DOMAINS}, timeout=8,
+                  "include_domains": SEARCH_DOMAINS}, timeout=remaining(8),
         )
         response.raise_for_status()
-        results = response.json().get("results", [])
+        document = response.json()
+        results = document.get("results") if isinstance(document, dict) else None
+        if not isinstance(results, list):
+            return Retrieval((), False)
     except (httpx.HTTPError, ValueError):
         logger.warning("Tavily search unavailable")
         return Retrieval((), False)
 
     items = {}
     for result in results:
-        url = result.get("url") or ""
-        parsed = urlsplit(url)
-        host = parsed.hostname or ""
+        fields = ("url", "published_date", "title", "content")
+        if not isinstance(result, dict) or not all(isinstance(result.get(k), str) for k in fields):
+            continue
+        url = result["url"].strip()
+        try:
+            parsed = urlsplit(url)
+            host = parsed.hostname or ""
+        except ValueError:
+            continue
         if parsed.scheme != "https" or not any(host == domain or host.endswith("." + domain)
                                                for domain in SEARCH_DOMAINS):
             continue
@@ -145,11 +159,34 @@ def tavily_search(key, question, today):
             continue
         title = (result.get("title") or "").strip()
         content = (result.get("content") or "").strip()
+        if "oil demand" in question.lower() and not re.search(
+            r"(?:oil|liquid fuels|petroleum).{0,35}(?:demand|consumption)|demand for oil|спрос\w* на нефть",
+            title + " " + content, re.I):
+            continue
         if title and content and url not in items:
             items[url] = Evidence("web", title, day.isoformat(), url, content[:700])
         if len(items) == 3:
             break
     return Retrieval(tuple(items.values()), bool(items))
+
+
+def iea_demand_news(fetch, today):
+    """Проверяем дату публикации, даже если адрес месяца уже доступен."""
+    months = ("january february march april may june july august september october november december").split()
+    for month in (today, today.replace(day=1) - timedelta(days=1)):
+        slug = f"{months[month.month-1]}-{month.year}"
+        url = f"https://www.iea.org/reports/oil-market-report-{slug}"
+        try:
+            stamp, highlights = iea_highlights(fetch(url).decode("utf-8"))
+            published = date.fromisoformat(stamp)
+        except (OSError, ValueError):
+            continue
+        if not 0 <= (today - published).days <= NEWS_MAX_AGE_DAYS:
+            continue
+        for item in highlights:
+            if re.search(r"oil demand|demand for oil", item, re.I):
+                return Retrieval((Evidence("web", "IEA Oil Market Report · Highlights", stamp, url, item[:1200]),), True)
+    return Retrieval((), False)
 
 
 class EnergyWebSearch:
@@ -165,6 +202,10 @@ class EnergyWebSearch:
             if not BRENT.search(question) or OTHER_BENCHMARK.search(question):
                 return Retrieval((), False)
             return price_evidence(self.fetch(BRENT_CSV), today)
+        if re.search(r"oil demand|спрос\w* на нефть", question, re.I):
+            result = iea_demand_news(self.fetch, today)
+            if result.sufficient:
+                return result
         if self.search_key:
             result = tavily_search(self.search_key, question, today)
             if result.sufficient:

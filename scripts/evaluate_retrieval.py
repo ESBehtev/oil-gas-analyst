@@ -7,6 +7,7 @@ import sys
 from statistics import median, quantiles
 from time import perf_counter
 
+from analyst.snapshot import active_collection, snapshot_bytes
 from analyst.retrieval import DATASET, E5, Qdrant, ReportSearch, load_records
 
 
@@ -67,7 +68,10 @@ def main():
         search_type = HybridReportSearch
     client = Qdrant(args.qdrant_url) if args.qdrant_url else Qdrant()
     progress("Чтение корпуса STEO…")
-    search = search_type(client, embedder, alias=args.collection, records=load_records(DATASET),
+    name = active_collection(client) if args.collection == "steo" else args.collection
+    records = ([json.loads(line) for line in snapshot_bytes(DATASET, name).splitlines() if line.strip()]
+               if args.collection == "steo" else load_records(DATASET))
+    search = search_type(client, embedder, alias=name, records=records,
                          **search_options)
     if args.mode != "baseline":
         progress("Построение индекса BM25…")

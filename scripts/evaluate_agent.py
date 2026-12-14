@@ -5,6 +5,7 @@ This program makes real model and web requests. Run it in the configured agent c
 """
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -24,11 +25,11 @@ CASES = [
     ("iea_supply", "report", "Что говорится о мировой добыче нефти в обзоре IEA за январь 2025 года?", ["reports"], "report"),
     ("wrong_issue", "report", "Что OPEC написала о Brent в отчёте за октябрь 2025 года? Используй только этот выпуск.", ["reports"], None),
     ("two_publishers", "report", "Сравни отчёт OPEC за январь 2025 года и отчёт EIA за январь 2025 года: что они говорят о рынке нефти?", ["reports"], "report"),
-    ("spot_now", "web", "Какая последняя доступная цена Brent spot? Укажи дату наблюдения.", ["web"], "web"),
-    ("fresh_refining", "web", "Какие актуальные новости нефтепереработки? Укажи даты и источники.", ["web"], "web"),
-    ("unavailable_wti", "web", "Сколько стоит WTI сегодня?", ["web"], None),
-    ("mixed_brent", "mixed", "Сравни цену Brent в отчёте OPEC и цену Brent сейчас.", ["reports", "web"], None),
-    ("mixed_demand", "mixed", "Сравни прогноз спроса на нефть из отчёта OPEC MOMR за март 2025 года с актуальными новостями о спросе на нефть.", ["reports", "web"], None),
+    ("spot_now", "web", "Какая последняя доступная цена Brent spot? Укажи дату наблюдения.", ["reports", "web"], "web"),
+    ("fresh_refining", "web", "Какие актуальные новости нефтепереработки? Укажи даты и источники.", ["reports", "web"], "web"),
+    ("unavailable_wti", "web", "Сколько стоит WTI сегодня?", ["reports", "web"], None),
+    ("mixed_brent", "mixed", "Сравни цену Brent в отчёте OPEC и цену Brent сейчас.", ["reports", "web"], "mixed"),
+    ("mixed_demand", "mixed", "Сравни прогноз спроса на нефть из отчёта OPEC MOMR за март 2025 года с актуальными новостями о спросе на нефть.", ["reports", "web"], "mixed"),
     ("forecast_1m", "forecast", "Спрогнозируй Brent на 1 месяц.", ["forecast"], "forecast"),
     ("forecast_3m", "forecast", "Сделай прогноз среднемесячной цены Brent на 3 месяца с интервалами.", ["forecast"], "forecast"),
     ("scenario_auto", "scenario", "Что будет с ценой Brent, если добыча сократится на 1 млн баррелей в сутки?", ["forecast"], "scenario"),
@@ -42,12 +43,12 @@ CASES = [
     ("beginner_opec", "beginner", "Что такое ОПЕК и зачем она влияет на добычу нефти?", [], "education"),
     ("beginner_lng_definition", "beginner", "Что такое СПГ?", [], "education"),
     ("beginner_lng", "beginner", "Что такое СПГ и куда его экспортируют из США?", ["reports"], "report"),
-    ("beginner_price", "beginner", "Сколько сейчас стоит нефть Brent?", ["web"], "web"),
+    ("beginner_price", "beginner", "Сколько сейчас стоит нефть Brent?", ["reports", "web"], "web"),
     ("beginner_outlook", "beginner", "Какая может быть средняя цена Brent в следующие 3 месяца? Сделай расчёт.", ["forecast"], "forecast"),
     ("beginner_shortage", "beginner", "Что будет с Brent, если мировая добыча сократится на 1 млн баррелей в день?", ["forecast"], "scenario"),
-    ("beginner_missing", "beginner", "Есть ли у тебя данные по цене WTI на сегодня?", ["web"], None),
+    ("beginner_missing", "beginner", "Есть ли у тебя данные по цене WTI на сегодня?", ["reports", "web"], None),
     ("beginner_outside", "beginner", "Поможешь приготовить ужин?", [], None),
-    ("beginner_mixed", "beginner", "Что написано в последнем отчёте OPEC про спрос на нефть и какие сейчас новости?", ["reports", "web"], None),
+    ("beginner_mixed", "beginner", "Что написано в последнем отчёте OPEC про спрос на нефть и какие сейчас новости?", ["reports", "web"], "mixed"),
     ("explain_drilling", "explain", "Объясни простыми словами как добывают нефть", ["reports"], "explanation"),
     ("explain_segments", "explain", "Чем отличаются upstream и downstream в нефтегазе?", ["reports"], "explanation"),
     ("explain_prices", "explain", "Почему цена нефти зависит от спроса и предложения?", ["reports"], "explanation"),
@@ -64,12 +65,18 @@ SCOPES = {
 
 
 def scope_matches(identifier, evidence):
+    if identifier == "two_publishers":
+        reports = [item for item in evidence if item.kind == "report"]
+        return ({(urlsplit(item.locator).hostname or "").removeprefix("www.") for item in reports}
+                == {"eia.gov", "opec.org"} and all(item.date.startswith("2025-01") for item in reports))
     expected = SCOPES.get(identifier)
     if expected is None:
         return None
     domain, month = expected
     reports = [item for item in evidence if item.kind == "report"]
-    return all((urlsplit(item.locator).hostname or "").removeprefix("www.") == domain
+    if identifier == "wrong_issue":
+        return not evidence
+    return bool(reports) and all((urlsplit(item.locator).hostname or "").removeprefix("www.") == domain
                and item.date.startswith(month) for item in reports)
 
 
@@ -96,6 +103,19 @@ def main():
                          "explanation": answer.response_mode == "model" and bool(answer.message),
                          "forecast": bool(answer.forecast),
                          "scenario": bool(answer.forecast and answer.forecast.get("scenario"))}
+            citations = {int(i) for i in re.findall(r"\[(\d+)\]", answer.message)}
+            cited_kinds = {e.kind for i,e in enumerate(answer.evidence,1) if i in citations}
+            available["mixed"] = cited_kinds == {"report", "web"}
+            if identifier in ("forecast_1m", "forecast_3m", "scenario_history"):
+                points = (answer.forecast or {}).get("points", [])
+                length = {"forecast_1m": 1, "forecast_3m": 3, "scenario_history": 2}[identifier]
+                available[required] = (available[required] and len(points) == length and
+                                       answer.forecast["unit"] == "USD/bbl" and
+                                       all(p["lower"] <= p["upper"] for p in points))
+            if identifier in ("wrong_issue", "outside", "beginner_outside", "unavailable_wti",
+                              "beginner_missing", "unsupported_horizon"):
+                required = "refusal"
+                available["refusal"] = not (answer.forecast or answer.evidence) and bool(answer.message)
             row = {"id": identifier, "category": category, "question": question,
                    "expected_steps": expected_steps, "steps": list(answer.steps),
                    "route_ok": core_steps == expected_steps, "required": required,

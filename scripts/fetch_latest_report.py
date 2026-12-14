@@ -118,6 +118,7 @@ def write_pdf(destination, content):
         with NamedTemporaryFile(dir=destination.parent, delete=False) as output:
             temporary = Path(output.name)
             output.write(content)
+        temporary.chmod(0o644)
         temporary.replace(destination)
     finally:
         if temporary is not None:

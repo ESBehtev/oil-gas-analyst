@@ -1,5 +1,6 @@
 """Offline Brent forecasts and expanding-window backtesting."""
 import argparse
+from .settings import remaining
 import csv
 import io
 from datetime import date
@@ -30,7 +31,7 @@ def current_world_crude_supply(month, *, opener=urlopen, today=None):
     now = today or date.today()
     if month != shift_month(now.replace(day=1), -1):
         raise ValueError("Автоматическая база доступна только для предыдущего полного месяца; историческую базу укажите вручную.")
-    with opener(SUPPLY_SOURCE, timeout=15) as response:
+    with opener(SUPPLY_SOURCE, timeout=remaining(15)) as response:
         data = response.read(8 * 1024 * 1024 + 1)
     if len(data) > 8 * 1024 * 1024:
         raise ValueError("Файл EIA превышает допустимый размер.")

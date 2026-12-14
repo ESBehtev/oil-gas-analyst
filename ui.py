@@ -5,6 +5,13 @@ import streamlit as st
 
 from analyst.demo import QUESTIONS, run_demo
 
+@st.cache_resource
+def shared_reports():
+    # Только индекс и веса общие. Граф и диалог остаются в текущей сессии.
+    from analyst.retrieval import LiveReports
+    return LiveReports()
+
+
 st.set_page_config(page_title="Нефтегазовый аналитик", page_icon="📊", layout="centered")
 logging.getLogger("analyst.agent").setLevel(logging.INFO)
 
@@ -37,12 +44,12 @@ if st.button("Получить ответ", type="primary", use_container_width=
     try:
         with st.spinner("Ищу данные и готовлю ответ…"):
             if mode == "Агент":
-                from analyst.agent import LiveReports, build_agent, configured_model, run_agent
+                from analyst.agent import build_agent, configured_model, run_agent
                 from analyst.web import EnergyWebSearch
 
                 if "agent" not in st.session_state:
                     model = configured_model()
-                    st.session_state.agent = build_agent(LiveReports(), model, web=EnergyWebSearch())
+                    st.session_state.agent = build_agent(shared_reports(), model, web=EnergyWebSearch())
                 result = run_agent(question, st.session_state.agent, channel="streamlit")
             else:
                 result = run_demo(question)

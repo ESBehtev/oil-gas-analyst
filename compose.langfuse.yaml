@@ -118,7 +118,7 @@ services:
 networks:
   analyst:
     external: true
-    name: oil-gas-analyst_default
+    name: ${ANALYST_NETWORK:-oil-gas-analyst_default}
 
 volumes:
   postgres_data:

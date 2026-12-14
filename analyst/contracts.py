@@ -1,6 +1,6 @@
 """Boundaries between routing, evidence retrieval and numerical forecasting."""
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal, Protocol, TypedDict
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,28 @@ class Forecast:
     upper: float
     coverage: float
     unit: str
+
+
+class ForecastPoint(TypedDict):
+    month: str
+    method: str
+    value: float
+    lower: float
+    upper: float
+
+
+class ScenarioFields(TypedDict, total=False):
+    scenario: dict
+
+
+class ForecastSeries(ScenarioFields):
+    benchmark: str
+    as_of: str
+    unit: str
+    coverage: float
+    source: str
+    method: str
+    points: list[ForecastPoint]
 
 
 class Search(Protocol):

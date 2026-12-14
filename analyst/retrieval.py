@@ -1,6 +1,8 @@
 """Semantic retrieval for published STEO reports."""
 import json
-from datetime import date
+from itertools import zip_longest
+from threading import RLock
+from datetime import date, timedelta
 import os
 from pathlib import Path
 import re
@@ -10,8 +12,9 @@ from urllib.request import Request, urlopen
 from .contracts import Answer, Evidence, Retrieval
 
 
-MODEL = "intfloat/multilingual-e5-small"
-MODEL_REVISION = "fd1525a9fd15316a2d503bf26ab031a61d056e98"
+from .snapshot import MODEL, MODEL_REVISION, active_collection, snapshot_bytes
+from .settings import number, remaining
+
 QDRANT_URL = "http://127.0.0.1:6333"
 DATASET = Path(__file__).resolve().parents[1] / "data/index/steo/steo.jsonl"
 BENCHMARK = re.compile(r"\b(brent|wti)\b", re.IGNORECASE)
@@ -103,8 +106,65 @@ PUBLISHERS = (
 )
 
 
+LABELS = dict(zip((p for _, p in PUBLISHERS), ("EIA", "OPEC", "IEA")))
+REPORT_NAME = r"(?:отч[её]т\w*|обзор\w*|выпуск\w*)"
+
+
 def requested_publishers(question):
-    return tuple(publisher for pattern, publisher in PUBLISHERS if re.search(pattern, question, re.I))
+    found = tuple(p for pattern,p in PUBLISHERS if re.search(pattern,question,re.I))
+    if len(found) < 2:
+        return found
+    # In "что пишет EIA об ОПЕК+" only EIA is the author.
+    named = tuple(p for pattern,p in PUBLISHERS if re.search(
+        rf"{REPORT_NAME}\s+(?:{pattern})|(?:{pattern})\s+(?:пишет|сообщ|оцени|прогнозир)|"
+        + (r"\bsteo\b",r"\bmomr\b",r"\bomr\b")[list(LABELS).index(p)],question,re.I))
+    if len(named) == 1 and not re.search(
+            r"\b(?:и|с|против|vs)\s+(?:отч[её]т\w*\s+)?(?:eia|opec|iea|опек|мэа)\b", question,re.I):
+        return named
+    return found
+
+
+def search_scopes(question):
+    publishers = requested_publishers(question)
+    if len(publishers) < 2:
+        return [question]
+    dates = list(ISSUE_MONTH.finditer(question))
+    scopes = []
+    for publisher in publishers:
+        label = LABELS[publisher]
+        if len(dates) > 1:
+            dated = next((m[0] for m in dates if publisher in requested_publishers(m[0])), None)
+            if dated:
+                scopes.append(dated)
+                continue
+        scope = question
+        for pattern, name in PUBLISHERS:
+            if name != publisher:
+                scope = re.sub(pattern, "", scope, flags=re.I)
+        scopes.append(scope + " " + label)
+    return scopes
+
+
+def combine_results(results, limit):
+    rows = zip_longest(*(r.items for r in results))
+    items = tuple(item for row in rows for item in row if item is not None)[:limit]
+    return Retrieval(items, bool(items))
+
+
+def evidence_key(payload):
+    return payload["id"] if payload["id"].startswith("iea-highlights:") else payload["locator"]
+
+
+def issue_month(record):
+    match = re.search(r"Short-Term Energy Outlook — (\d{4}-\d{2})", record.get("title",""))
+    return record.get("issue_month") or (match[1] if match else record["date"][:7])
+
+
+def demand_query(question):
+    if (re.search(r"\bспрос\w*\b",question,re.I) and not re.search(
+            r"спрос\w*\s+на|газ|угл|электр|спг|бензин|топлив|дизел",question,re.I)):
+        return re.sub(r"\bспрос\w*\b",lambda m:m[0]+" на нефть",question,count=1,flags=re.I)
+    return question
 
 
 def requested_publisher(question):
@@ -116,6 +176,14 @@ def report_bounds(question, records):
     """Resolve an explicit issue or the latest indexed issue for one publisher."""
     explicit = issue_date_range(question)
     if explicit:
+        # Some issues came out in the preceding month. Qdrant stores the publication date.
+        publishers = requested_publishers(question)
+        if publishers == (PUBLISHERS[0][1],):
+            for row in records:
+                if (row.get("publisher") in publishers and row["date"][:7] != explicit[0][:7]
+                        and issue_month(row) == explicit[0][:7]):
+                    published = date.fromisoformat(row["date"])
+                    return row["date"], (published + timedelta(days=1)).isoformat()
         return explicit
     if not (re.search(r"последн\w*|свеж\w*|новейш\w*|\blatest\b", question, re.I)
             and re.search(r"отч[её]т|обзор|выпуск|\b(?:steo|momr|omr)\b", question, re.I)):
@@ -177,6 +245,14 @@ def ranked_evidence(question, hits, records, top_k, *, dated_issue=False):
                 candidates.setdefault(record["id"], (0.0, record))
     topic_scores = {}
     if dated_issue:
+        # Keep the actual forecast ahead of contents, author lists and chapter headings.
+        if re.search(r"рынк\w* нефт|спрос\w* на нефть|oil demand|oil market", question, re.I):
+            for record in records:
+                content = record["text"]
+                if re.search(r"(?:world|global) (?:oil demand|liquid fuels consumption).{0,150}"
+                             r"\d\s*(?:mb/d|million (?:b/d|barrels))",content,re.I):
+                    topic_scores[record["id"]] = 4
+                    candidates.setdefault(record["id"], (0.0, record))
         for question_topic, report_topic, qualifiers in ISSUE_TOPICS:
             if not question_topic.search(question):
                 continue
@@ -189,7 +265,7 @@ def ranked_evidence(question, hits, records, top_k, *, dated_issue=False):
             for record in records:
                 content = record["text"]
                 if report_topic.search(content) and all(term.search(content) for term in expected):
-                    topic_scores[record["id"]] = 1 + len(expected)
+                    topic_scores[record["id"]] = max(topic_scores.get(record["id"], 0), 1 + len(expected))
                     candidates.setdefault(record["id"], (0.0, record))
     ranked = sorted(
         candidates.values(),
@@ -200,9 +276,11 @@ def ranked_evidence(question, hits, records, top_k, *, dated_issue=False):
     items = []
     seen = set()
     for _, payload in ranked:
-        if payload["locator"] in seen:
+        if re.search(r"^Table of Contents|Contributors to the OPEC MOMR|Organization of the Petroleum Exporting Countries.{0,50}Feature article", payload["text"], re.I):
             continue
-        seen.add(payload["locator"])
+        if evidence_key(payload) in seen:
+            continue
+        seen.add(evidence_key(payload))
         items.append(Evidence("report", payload["title"], payload["date"],
                               payload["locator"], payload["text"]))
         if len(items) == top_k:
@@ -235,7 +313,7 @@ class Qdrant:
         request = Request(self.url + path, data=data, method=method,
                           headers={"Content-Type": "application/json"})
         try:
-            with urlopen(request, timeout=30) as response:
+            with urlopen(request, timeout=remaining(30)) as response:
                 return json.load(response)["result"]
         except HTTPError as error:
             if missing_ok and error.code == 404:
@@ -275,10 +353,19 @@ class ReportSearch:
 
     def search(self, question, *, scope_question=None):
         scope = scope_question or question
+        query = demand_query(question)
+        return combine_results([self._one(query, part) for part in search_scopes(scope)], self.top_k)
+
+    def _one(self, question, scope):
         bounds = report_bounds(scope, self.records)
+        publishers = requested_publishers(scope)
         hits = self.dense_hits(question, bounds, max(20, self.top_k), scope_question=scope)
-        return ranked_evidence(question, hits, issue_records(self.records, bounds, requested_publishers(scope)), self.top_k,
-                               dated_issue=bounds is not None)
+        hits = [h for h in hits if issue_records([h["payload"]], bounds, publishers)]
+        records = issue_records(self.records, bounds, publishers)
+        if explicit := issue_date_range(scope):
+            records = [r for r in records if issue_month(r) == explicit[0][:7]]
+            hits = [h for h in hits if issue_month(h["payload"]) == explicit[0][:7]]
+        return ranked_evidence(question, hits, records, self.top_k, dated_issue=bounds is not None)
 
 
 class LocalReportSearch:
@@ -289,10 +376,16 @@ class LocalReportSearch:
         self.score_threshold = score_threshold
 
     def search(self, question):
+        return combine_results([self._one(demand_query(question), part)
+                                for part in search_scopes(question)], self.top_k)
+
+    def _one(self, question, scope):
         import numpy as np
 
-        bounds = report_bounds(question, self.records)
-        records = issue_records(self.records, bounds, requested_publishers(question))
+        bounds = report_bounds(scope, self.records)
+        records = issue_records(self.records, bounds, requested_publishers(scope))
+        if explicit := issue_date_range(scope):
+            records = [r for r in records if issue_month(r) == explicit[0][:7]]
         if not records:
             return Retrieval((), False)
         vector = self.embedder.encode([question], "query")[0]
@@ -314,6 +407,7 @@ class LiveReports:
         self.embedder = None
         self.searchers = {}
         self.dataset_version = None
+        self.lock = RLock()
 
     def search(self, question):
         return self._search(question, hybrid=self.hybrid_mode == "1")
@@ -325,18 +419,17 @@ class LiveReports:
         return self._search(question, hybrid=hybrid, scope_question=scope_question)
 
     def _search(self, question, *, hybrid, scope_question=None):
-        if self.client.request("GET", "/collections/steo", missing_ok=True) is None:
-            raise RuntimeError("Индекс STEO отсутствует.")
-        try:
-            snapshot = DATASET.stat()
-            version = (snapshot.st_ino, snapshot.st_mtime_ns, snapshot.st_size)
-        except FileNotFoundError:
-            version = None
-        if self.dataset_version != version:
-            self.searchers.clear()
-            self.dataset_version = version
-        if hybrid and version is None:
-            raise RuntimeError("Для BM25 нужен актуальный STEO JSONL.")
+        with self.lock:
+            name = active_collection(self.client)
+            if self.dataset_version != name:
+                raw = snapshot_bytes(DATASET, name)
+                records = [json.loads(line) for line in raw.splitlines() if line.strip()]
+                self.records = records
+                self.searchers.clear()
+                self.dataset_version = name
+            return self._cached_search(question, hybrid, scope_question)
+
+    def _cached_search(self, question, hybrid, scope_question):
         if hybrid not in self.searchers:
             search_type = ReportSearch
             if hybrid:
@@ -345,12 +438,10 @@ class LiveReports:
                 search_type = HybridReportSearch
             if self.embedder is None:
                 self.embedder = E5()
-            existing = self.searchers.get(not hybrid)
-            if existing is not None:
-                records = existing.records
-            else:
-                records = load_records(DATASET) if version is not None else ()
-            self.searchers[hybrid] = search_type(self.client, self.embedder, records=records)
+            self.searchers[hybrid] = search_type(
+                self.client, self.embedder, alias=self.dataset_version, records=self.records,
+                top_k=number("RAG_TOP_K", 5, 1, 10),
+                score_threshold=number("RAG_SCORE_THRESHOLD", 0.76, 0.0, 1.0))
         return self.searchers[hybrid].search(question, scope_question=scope_question)
 
 
@@ -361,5 +452,5 @@ def report_answer(question, reports):
     result = reports.search(question)
     if not result.sufficient:
         return Answer("В корпусе отчётов недостаточно данных для ответа.", ("reports",))
-    return Answer("Найдены выдержки из опубликованных отчётов EIA. Даты и страницы указаны у источников.",
+    return Answer("Найдены выдержки из отраслевых отчётов. Даты и страницы указаны у источников.",
                   ("reports",), result.items)

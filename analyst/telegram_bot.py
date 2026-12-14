@@ -53,6 +53,7 @@ def format_answer(answer: AgentAnswer) -> list[str]:
         rows.extend(
             f"{point['month'][:7]}: {point['value']:.2f} "
             f"(90%: {point['lower']:.2f}–{point['upper']:.2f})"
+            f" · {methods.get(point.get('method', forecast['method']), forecast['method'])}"
             for point in forecast["points"]
         )
         rows.append(forecast["source"])
@@ -60,7 +61,7 @@ def format_answer(answer: AgentAnswer) -> list[str]:
     if answer.evidence:
         sources = []
         for index, evidence in enumerate(answer.evidence, 1):
-            sources.append(f"[{index}] {evidence.title} · {evidence.date}\n{evidence.locator}")
+            sources.append(f"[{index}] {evidence.title} · {'Отчёт' if evidence.kind == 'report' else 'Веб'} · {evidence.date}\n{evidence.locator}")
             if answer.response_mode == "local" and evidence.excerpt not in answer.message:
                 sources.append(evidence.excerpt[:750])
         parts.append("\n".join(sources))

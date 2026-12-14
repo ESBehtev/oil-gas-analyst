@@ -4,6 +4,7 @@ import fcntl
 import json
 from urllib.request import urlopen
 
+from analyst.snapshot import persist_snapshot
 from analyst.retrieval import QDRANT_URL, Qdrant
 from scripts.fetch_latest_report import ARCHIVE_URL, archive_issues, read_source
 from scripts.index_reports import index_reports
@@ -27,6 +28,9 @@ def main():
             html = read_source(ARCHIVE_URL, 4 * 1024 * 1024, urlopen).decode("utf-8")
             issues = archive_issues(html)
             pinned = json.loads((ROOT / "data/report_sources.json").read_text(encoding="utf-8"))
+            dataset = output / "steo.jsonl"
+            if dataset.is_file():
+                persist_snapshot(dataset, dataset.read_bytes())
             result = update_corpus(
                 issues, ROOT / "data/reports", output, {pinned["url"]: pinned["sha256"]},
                 workers=args.workers, progress=True, publish_partial=False, include_opec=args.include_opec,

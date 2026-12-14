@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from functools import wraps
 import logging
 import os
+from .settings import remaining
 
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,7 @@ def graph_step(name):
 
 def invoke_model(runnable, messages, *, name, model_name):
     with observation(name, as_type="generation", model=model_name) as span:
+        remaining(1)
         output = runnable.invoke(messages)
         if not isinstance(output, dict):
             return output

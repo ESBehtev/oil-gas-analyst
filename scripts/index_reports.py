@@ -1,17 +1,17 @@
 """Index the STEO JSONL in Qdrant and atomically activate a complete collection."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import sys
 from uuid import NAMESPACE_URL, uuid5
 
-from analyst.retrieval import E5, MODEL, MODEL_REVISION, QDRANT_URL, Qdrant
+from analyst.retrieval import E5, QDRANT_URL, Qdrant
+from analyst.snapshot import COLLECTION_PREFIX, persist_snapshot
 
 
 ROOT = Path(__file__).resolve().parents[1]
 BATCH_SIZE = 32
-COLLECTION_PREFIX = f"steo_{MODEL_REVISION[:12]}_"
+
 
 
 def index_reports(path, client, embedder_factory=E5, *, progress=False):
@@ -23,12 +23,14 @@ def index_reports(path, client, embedder_factory=E5, *, progress=False):
     if any(not isinstance(record["text"], str) or not record["text"].strip() for record in records):
         raise ValueError("В корпусе обнаружен пустой текст фрагмента.")
 
-    version = hashlib.sha256(b"steo-index-v1\0" + MODEL.encode() + b"\0" + MODEL_REVISION.encode() + b"\0" + raw).hexdigest()
-    collection = f"{COLLECTION_PREFIX}{version}"
+    collection = persist_snapshot(path, raw)
     aliases = client.request("GET", "/aliases")["aliases"]
     active = next((alias["collection_name"] for alias in aliases if alias["alias_name"] == "steo"), None)
     if active == collection:
-        return len(records), collection
+        count = client.request("POST", f"/collections/{collection}/points/count", {"exact": True})["count"]
+        if count != len(records):
+            raise RuntimeError(f"Активная коллекция повреждена: {count} из {len(records)} точек.")
+        return count, collection
 
     collection_path = f"/collections/{collection}"
     existing = client.request("GET", collection_path, missing_ok=True)

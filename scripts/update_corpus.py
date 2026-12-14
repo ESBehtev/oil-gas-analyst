@@ -165,6 +165,7 @@ def update_corpus(issues, reports, output, pinned, *, opener=urlopen, workers=1,
                     with shard.open("rb") as source:
                         shutil.copyfileobj(source, temp)
                 temp.flush()
+                temp_path.chmod(0o644)
                 temp_path.replace(output / "steo.jsonl")
             finally:
                 temp_path.unlink(missing_ok=True)

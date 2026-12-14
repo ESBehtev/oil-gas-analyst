@@ -37,5 +37,5 @@ class TelemetryTests(unittest.TestCase):
     def test_telemetry_failures_do_not_stop_the_agent(self):
         module = SimpleNamespace(get_client=Mock(side_effect=RuntimeError("unavailable")))
         with patch.dict(os.environ, CONFIG), patch.dict(sys.modules, {"langfuse": module}):
-            answer = run_agent("Спрогнозируй Brent на 2 месяца", build_agent(Mock()))
+            answer = run_agent("Спрогнозируй Brent на 2 месяца на 2025-12-01", build_agent(Mock()))
         self.assertEqual(len(answer.forecast["points"]), 2)

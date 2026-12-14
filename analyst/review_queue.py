@@ -12,6 +12,7 @@ def enqueue_review(question, answer):
     job = {
         "question": question,
         "answer": answer.message,
+        "forecast": answer.forecast,
         "sources": [item.locator for item in answer.evidence],
         "excerpts": [item.excerpt[:750] for item in answer.evidence[:5]],
         "steps": list(answer.steps),

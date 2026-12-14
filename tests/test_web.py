@@ -19,6 +19,15 @@ RSS = b"""<rss><channel>
 
 
 class WebTests(unittest.TestCase):
+    def test_demand_news_rejects_future_issue(self):
+        def html(day):
+            return ('"datePublished":"' + day + 'T12:00:00"<h3>Highlights</h3></div>'
+                    '<div><ul><li>Oil demand rose.</li></ul>').encode()
+        fetch = Mock(side_effect=[html("2026-12-16"), html("2026-11-18")])
+        result = EnergyWebSearch(fetch, today=lambda: date(2026,12,10),search_key="").search("Oil demand news")
+        self.assertEqual(result.items[0].date, "2026-11-18")
+        self.assertIn("november-2026",result.items[0].locator)
+
     def test_price_preserves_last_observation_and_marks_it_stale(self):
         fetch = Mock(return_value=CSV)
         search = EnergyWebSearch(fetch, today=lambda: date(2026, 12, 9), search_key="")

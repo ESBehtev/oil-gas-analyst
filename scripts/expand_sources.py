@@ -3,7 +3,6 @@ import argparse
 from calendar import month_name
 from datetime import date, datetime, timedelta
 import json
-from pathlib import Path
 import re
 import shutil
 from urllib.request import urlopen

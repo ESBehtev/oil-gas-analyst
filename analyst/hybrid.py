@@ -7,7 +7,7 @@ from math import log1p
 import re
 
 from .contracts import Evidence, Retrieval
-from .retrieval import ReportSearch, report_bounds, requested_publishers
+from .retrieval import ReportSearch, report_bounds, requested_publishers, evidence_key
 from .telemetry import observation, update
 
 
@@ -99,8 +99,7 @@ class HybridReportSearch(ReportSearch):
     def lexical(self):
         return BM25(self.records)
 
-    def search(self, question, *, scope_question=None):
-        scope = scope_question or question
+    def _one(self, question, scope):
         bounds = report_bounds(scope, self.records)
         limit = max(CANDIDATES, self.top_k)
         with observation("report-dense") as span:
@@ -121,10 +120,10 @@ class HybridReportSearch(ReportSearch):
         pages = Counter()
         for key in sorted(scores, key=scores.get, reverse=True):
             record = candidates[key]
-            if pages[record["locator"]] == 2:
+            if pages[evidence_key(record)] == 2:
                 continue
             pool.append(record)
-            pages[record["locator"]] += 1
+            pages[evidence_key(record)] += 1
             if len(pool) == max(RERANK_LIMIT, self.top_k):
                 break
         if not pool:
@@ -138,9 +137,9 @@ class HybridReportSearch(ReportSearch):
         seen = set()
         evidence = []
         for record in ranked:
-            if record["locator"] in seen:
+            if evidence_key(record) in seen:
                 continue
-            seen.add(record["locator"])
+            seen.add(evidence_key(record))
             evidence.append(Evidence("report", record["title"], record["date"],
                                      record["locator"], record["text"]))
             if len(evidence) == self.top_k:

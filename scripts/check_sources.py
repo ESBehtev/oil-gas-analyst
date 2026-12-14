@@ -56,7 +56,7 @@ def check_web(question, today):
 
 
 def main():
-    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+    today = datetime.now(ZoneInfo("UTC")).date()
     results = {}
     with TemporaryDirectory() as temporary, ThreadPoolExecutor(max_workers=4) as executor:
         directory = Path(temporary)

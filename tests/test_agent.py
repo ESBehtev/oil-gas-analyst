@@ -4,7 +4,7 @@ from unittest.mock import Mock, call, patch
 
 from analyst.agent import EvidenceReview, MAX_SOURCE_CHARS, Route, StaleForecastData, Synthesis, build_agent, calculate_brent, offline_route, run_agent, scenario_inputs
 from analyst.contracts import Evidence, Retrieval
-from analyst.forecast import supply_scenario
+from analyst.forecast import DATASET, supply_scenario
 from analyst.retrieval import LiveReports
 
 
@@ -151,10 +151,10 @@ class AgentTests(unittest.TestCase):
 
     def test_future_forecast_requires_complete_previous_month(self):
         route = Route(intent="forecast", benchmark="Brent", horizon_months=2)
-        fresh = calculate_brent(route, today=date(2026, 12, 9))
+        fresh = calculate_brent(route, DATASET, today=date(2026, 12, 9))
         self.assertEqual([point["month"] for point in fresh["points"]], ["2026-12-01", "2027-01-01"])
         with self.assertRaisesRegex(StaleForecastData, "2026-11"):
-            calculate_brent(route, today=date(2027, 1, 1))
+            calculate_brent(route, DATASET, today=date(2027, 1, 1))
         historical = route.model_copy(update={"as_of": date(2025, 12, 1)})
         result = calculate_brent(historical, today=date(2027, 1, 1))
         self.assertEqual(result["points"][0]["month"], "2026-01-01")
@@ -171,7 +171,8 @@ class AgentTests(unittest.TestCase):
         web = Mock()
         web.search.return_value = Retrieval((), False)
         result = run_agent("Сколько стоит Brent сегодня?", build_agent(self.reports, web=web))
-        self.assertEqual(result.steps, ("web",))
+        self.assertEqual(result.steps, ("reports", "web"))
+        self.reports.search.assert_called()
         self.assertFalse(result.evidence)
         self.assertIn("не подтвердил", result.message)
 
@@ -253,7 +254,8 @@ class AgentTests(unittest.TestCase):
         model.with_structured_output.side_effect = [planner, writer]
         planner.invoke.return_value = Route(intent="fresh")
         result = run_agent("Поищи в интернете цены на сегодня", build_agent(self.reports, model, web))
-        self.assertEqual(result.steps, ("web",))
+        self.assertEqual(result.steps, ("reports", "web"))
+        self.reports.search.assert_called()
         self.assertFalse(result.evidence)
 
     def test_provider_route_and_synthesis_use_returned_source_id(self):

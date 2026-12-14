@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from scripts.ouroboros_review_worker import CLI, DISABLED_TOOLS, ROOT
+from scripts.ouroboros_review_worker import cli_path, DISABLED_TOOLS, ROOT
 
 
 def main():
@@ -38,6 +38,7 @@ def main():
     pending = directory / "pending.json"
     temporary_result = directory / "result-in-progress.json"
     if not temporary_result.is_file():
+        cli = cli_path()
         with TemporaryDirectory(prefix="oil-review-") as workspace:
             subprocess.run(["git", "init", "-q", workspace], check=True, timeout=10)
             try:
@@ -46,7 +47,7 @@ def main():
             except FileExistsError:
                 parser.exit(1, f"Review may already be running. Reconcile {pending} before retrying.\n")
             process = subprocess.run(
-                [str(CLI), "run", "--workspace", workspace, "--memory-mode", "empty",
+                [cli, "run", "--workspace", workspace, "--memory-mode", "empty",
                  "--disable-tools", DISABLED_TOOLS, "--title", "Ревью изменений Oil & Gas Analyst",
                  "--reasoning-effort", "low", "--timeout", "175", "--execution-timeout", "130",
                  "--no-stream", "--result-json-out", str(temporary_result), "--prompt-file", "-"],
