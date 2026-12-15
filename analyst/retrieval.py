@@ -9,6 +9,7 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from .comparison import metric, prioritize
 from .contracts import Answer, Evidence, Retrieval
 
 
@@ -124,10 +125,27 @@ def requested_publishers(question):
     return found
 
 
+PAIR = re.compile(
+    rf"\b({MONTH_ADJECTIVE})(?:ь?ск)(?:им|ом|ий|ого|их)\s+(?:и|с)\s+"
+    rf"({MONTH_ADJECTIVE})(?:ь?ск)(?:им|ом|ий|ого|их)\s+{REPORT_NAME}"
+    r"(?:\s+(?:EIA|OPEC|IEA|ОПЕК|МЭА))?\s+(?:за\s+)?([1-9]\d{3})\b", re.I)
+PAIR_NAMES = re.compile(
+    rf"(?:{REPORT_NAME}|STEO|MOMR|OMR)(?:\s+(?:EIA|OPEC|IEA|ОПЕК|МЭА))?"
+    rf"\s+за\s+({MONTH_NAME})\s+и\s+({MONTH_NAME})\s+([1-9]\d{{3}})\b", re.I)
+
+
 def search_scopes(question):
     publishers = requested_publishers(question)
     dates = list(ISSUE_MONTH.finditer(question))
     if len(publishers) < 2:
+        pair = PAIR.search(question) or PAIR_NAMES.search(question)
+        if pair:
+            label = LABELS[publishers[0]] if publishers else ""
+            names = "январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь".split()
+            months = [next(month for month, stem in zip(names, MONTH_STEMS) if name.lower().startswith(stem))
+                      for name in pair.groups()[:2]]
+            issues = [f"отчёт за {month} {pair[3]} {label}".strip() for month in months]
+            return list(dict.fromkeys(issues))
         # Keep the query intact for embedding, but filter each issue separately.
         # "STEO за январь 2024 и за март 2024" names the publication only once.
         if not dates:
@@ -158,6 +176,34 @@ def search_scopes(question):
                 scope = re.sub(pattern, "", scope, flags=re.I)
         scopes.append(scope + " " + label)
     return scopes
+
+
+def rewrite_comparison(query, scope):
+    """Keep retrieval focused on one issue. The original question goes to synthesis."""
+    publishers = requested_publishers(scope)
+    label = LABELS[publishers[0]] if len(publishers) == 1 else ""
+    bounds = issue_date_range(scope)
+    period = bounds[0][:7] if bounds else ""
+    key = metric(query)
+    if key:
+        kind, year = key
+        if kind == "brent":
+            topic = "Brent crude oil spot price annual average forecast dollars per barrel"
+            if re.search(r"почему|объясн|причин|изменил", query, re.I):
+                topic += " price outlook market drivers inventories supply and demand"
+        elif label == "EIA":
+            topic = "global liquid fuels consumption annual change million b/d"
+        else:
+            topic = "world oil demand growth forecast mb/d"
+        return " ".join(f"{label} {period} {topic} {year}".split())
+    focused = query
+    for pattern, publisher in PUBLISHERS:
+        if publisher not in publishers:
+            focused = re.sub(pattern, "", focused, flags=re.I)
+    if period:
+        for pattern in (PAIR, PAIR_NAMES, ISSUE_MONTH):
+            focused = pattern.sub(" ", focused)
+    return " ".join(f"{label} {period} {focused}".split())
 
 
 def combine_results(results, limit):
@@ -369,7 +415,23 @@ class ReportSearch:
     def search(self, question, *, scope_question=None):
         scope = scope_question or question
         query = demand_query(question)
-        return combine_results([self._one(query, part) for part in search_scopes(scope)], self.top_k)
+        scopes = search_scopes(scope)
+        if len(scopes) == 1:
+            return self._one(query, scopes[0])
+        key = metric(scope)
+        results = []
+        for part in scopes:
+            focused = rewrite_comparison(query, part)
+            result = self._one(focused, part)
+            bounds = report_bounds(part, self.records)
+            if key and bounds:
+                rows = issue_records(self.records, bounds, requested_publishers(part))
+                explicit = issue_date_range(part)
+                if explicit:
+                    rows = [r for r in rows if issue_month(r) == explicit[0][:7]]
+                result = prioritize(key, rows, result, self.top_k)
+            results.append(result)
+        return combine_results(results, self.top_k)
 
     def _one(self, question, scope):
         bounds = report_bounds(scope, self.records)

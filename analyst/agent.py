@@ -22,6 +22,7 @@ from .grounding import checked_findings
 from .forecast import (SOURCE, StaleForecastData, active_dataset, backtest,
                        load_series, require_fresh_series, selected_points, shift_month, supply_scenario,
                        current_world_crude_supply, SUPPLY_SOURCE, ELASTICITY_SOURCE)
+from .comparison import comparison, metric
 from .retrieval import LiveReports, issue_date_range, requested_publishers, LABELS, issue_month, search_scopes
 from .rag_agent import TableFact, annual_table_fact
 from .presentation import forecast_message
@@ -126,7 +127,7 @@ class AgentAnswer:
     steps: tuple[str, ...]
     evidence: tuple[Evidence, ...] = ()
     forecast: ForecastSeries | None = None
-    response_mode: Literal["local", "model"] = "local"
+    response_mode: Literal["local", "model", "comparison"] = "local"
 
 
 class RequestUsage(BaseCallbackHandler):
@@ -523,6 +524,15 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
             message = forecast_message(prediction, state["route"].as_of is not None)
         elif result.sufficient and result.items:
             message = "Найдены материалы по запросу."
+            question = state["question"]
+            parts = search_scopes(question)
+            summary = ""
+            if intent == "research" and "web" not in steps and len(parts) == 2 and len(result.items) >= 2:
+                if all(not issue_date_range(part) or issue_date_range(part)[0][:7] == issue_month(asdict(item))
+                       for part, item in zip(parts, result.items)):
+                    summary = comparison(metric(question), result.items)
+            if summary:
+                message, response_mode = summary, "comparison"
             if writer:
                 indexed = indexed_evidence(result.items)
                 try:
@@ -547,6 +557,11 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                         "изменение приведено источником. Не утверждай, что изменение вычислено "
                         "точно из опубликованных округлённых значений."
                     )
+                    if summary:
+                        instructions += ("\nЧисленное сравнение уже рассчитано и будет показано отдельно. "
+                                         "Не повторяй его. Добавь только запрошенные причины или различия "
+                                         "методик, подтверждённые источниками. Если дополнить нечего, "
+                                         "верни пустой список выводов.")
                     synthesis = invoke_model(writer, [("system", instructions), ("human", payload)],
                                              name="synthesize", model_name=model_name)
                     if (russian_question and synthesis and
@@ -562,6 +577,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                         message = "\n\n".join(f"{finding.text} " +
                                               " ".join(f"[{i}]" for i in finding.sources)
                                               for finding in findings)
+                        if summary:
+                            message = summary + "\n\n" + message
                         cited = {i for finding in findings for i in finding.sources}
                         for kind, label in (("report", "отчёту"), ("web", "веб-источникам")):
                             if any(row["kind"] == kind for row in indexed) and not any(
