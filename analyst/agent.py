@@ -449,6 +449,10 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
         else:
             merged = current
         status = "" if result.sufficient else "Веб-поиск не подтвердил актуальные сведения."
+        if web_question and not result.sufficient and result.items and result.items[0].title == BRENT_TITLE:
+            quote = result.items[0]
+            status = ("Дневной ряд EIA/FRED не подтвердил текущую цену. "
+                      "Наблюдение старше пяти дней. " + quote.excerpt + "\n" + quote.locator)
         if price and re.search(r"\b(?:wti|urals|юралс)\b", state["question"], re.I):
             status = "Текущая котировка доступна только для Brent spot. Для WTI и Urals данных нет."
         return {"steps": steps, "retrieval": merged, "web_status": status}
@@ -538,14 +542,19 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                         "Текущая дата задаётся в поле current_date_utc; не определяй её самостоятельно. "
                         "Различай цену спот и фьючерсный контракт, период средней цены и дату наблюдения."
                     )
-                    for skill in select(question, steps):
+                    report_part, web_part = split_mixed_question(question)
+                    synthesis_steps = steps
+                    if state.get("web_status") and web_part and oil_price_question(web_part):
+                        question = report_part
+                        synthesis_steps = ("reports",)
+                    for skill in select(question, synthesis_steps):
                         instructions += "\n" + skill.instructions
                     if russian_question:
                         instructions += (
                             "\nВсе поля findings.text напиши по-русски. Названия отчётов, "
                             "организаций и марки нефти можно сохранить в оригинале."
                         )
-                    payload = json.dumps({"question": state["question"], "evidence": indexed,
+                    payload = json.dumps({"question": question, "evidence": indexed,
                                           "current_date_utc": datetime.now(timezone.utc).date().isoformat()},
                                          ensure_ascii=False)
                     instructions += (

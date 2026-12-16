@@ -184,6 +184,16 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result.steps, ("reports", "web"))
         self.assertEqual(result.evidence, (self.item, item))
 
+    def test_latest_quote_is_separate_from_historical_comparison(self):
+        web = Mock()
+        quote = Evidence("web", "Brent", "2026-12-10", "https://eia.gov/spot", "Daily spot")
+        web.search.return_value = Retrieval((quote,), True)
+        question = "Сравни прогноз средней цены Brent на 2025 год в январском и июньском отчётах EIA за 2025 год. Затем объясни, какие причины изменения цен указаны в июньском отчёте, и отдельно найди последнюю доступную цену Brent с датой. Для каждого вывода приведи источник."
+        result = run_agent(question, build_agent(self.reports, web=web))
+        self.assertEqual(result.steps, ("reports", "web"))
+        self.assertEqual(result.evidence, (self.item, quote))
+        web.search.assert_called_once_with("последнюю доступную цену Brent с датой. Для каждого вывода приведи источник.")
+
     def test_mixed_current_price_keeps_report_search(self):
         web = Mock()
         web.search.return_value = Retrieval((), False)
