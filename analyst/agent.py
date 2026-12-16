@@ -22,7 +22,7 @@ from .grounding import checked_findings
 from .forecast import (SOURCE, StaleForecastData, active_dataset, backtest,
                        load_series, require_fresh_series, selected_points, shift_month, supply_scenario,
                        current_world_crude_supply, SUPPLY_SOURCE, ELASTICITY_SOURCE)
-from .comparison import comparison, metric
+from .skills import compare_result, select
 from .retrieval import LiveReports, issue_date_range, requested_publishers, LABELS, issue_month, search_scopes
 from .rag_agent import TableFact, annual_table_fact
 from .presentation import forecast_message
@@ -525,12 +525,7 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
         elif result.sufficient and result.items:
             message = "Найдены материалы по запросу."
             question = state["question"]
-            parts = search_scopes(question)
-            summary = ""
-            if intent == "research" and "web" not in steps and len(parts) == 2 and len(result.items) >= 2:
-                if all(not issue_date_range(part) or issue_date_range(part)[0][:7] == issue_month(asdict(item))
-                       for part, item in zip(parts, result.items)):
-                    summary = comparison(metric(question), result.items)
+            summary = compare_result(question, result) if intent == "research" and "web" not in steps else ""
             if summary:
                 message, response_mode = summary, "comparison"
             if writer:
@@ -543,6 +538,8 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                         "Текущая дата задаётся в поле current_date_utc; не определяй её самостоятельно. "
                         "Различай цену спот и фьючерсный контракт, период средней цены и дату наблюдения."
                     )
+                    for skill in select(question, steps):
+                        instructions += "\n" + skill.instructions
                     if russian_question:
                         instructions += (
                             "\nВсе поля findings.text напиши по-русски. Названия отчётов, "
@@ -683,7 +680,8 @@ def run_agent(question, graph, *, channel="cli"):
         if span is not None:
             request_id = span.trace_id
         result = graph.invoke({"question": question}, config={"callbacks": [usage]})["answer"]
-        update(span, metadata={"request_id": request_id},
+        update(span, metadata={"request_id": request_id,
+                               "skills": {s.name: s.version for s in select(question, result.steps)}},
                output={"steps": list(result.steps), "response_mode": result.response_mode,
                              "llm_calls": usage.llm_calls, "input_tokens": usage.input_tokens,
                              "output_tokens": usage.output_tokens})

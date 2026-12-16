@@ -5,11 +5,15 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
+from .skills import select
+
 
 def enqueue_review(question, answer):
     directory = Path(os.environ["OUROBOROS_REVIEW_QUEUE"])
     directory.mkdir(parents=True, exist_ok=True)
     job = {
+        "skills": [{"name": s.name, "version": s.version, "criteria": s.instructions}
+                   for s in select(question, answer.steps)],
         "question": question,
         "answer": answer.message,
         "forecast": answer.forecast,
