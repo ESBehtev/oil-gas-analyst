@@ -7,3 +7,4 @@ python-dotenv==1.2.1
 langfuse==5.3.0
 protobuf==5.29.6
 python-telegram-bot[socks]==22.8
+mcp==1.30.0

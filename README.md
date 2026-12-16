@@ -62,7 +62,7 @@ docker compose up -d --force-recreate analyst
 | Как изменится прогноз Brent при сокращении добычи на 1 млн баррелей в сутки? | Показаны базовая добыча, допущения и условный диапазон цен. |
 | Как испечь хлеб? | Агент объяснит, чем может помочь, и не станет искать рецепт в отчётах. |
 
-[Пять диалогов с примерами ответов](docs/demo-dialogues.md) · [Telegram, загрузка данных и диагностика](docs/operations.md) · [Как применялся Ouroboros](docs/ouroboros.md)
+[Пять диалогов с примерами ответов](docs/demo-dialogues.md) · [Telegram, загрузка данных и диагностика](docs/operations.md) · [Как применялся Ouroboros](docs/ouroboros.md) · [Навыки и MCP](docs/mcp.md)
 
 ## Как устроен ответ
 
