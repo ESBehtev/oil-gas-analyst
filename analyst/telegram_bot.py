@@ -16,6 +16,7 @@ from telegram.ext import Application, CommandHandler, Defaults, MessageHandler, 
 
 from .agent import AgentAnswer, HELP_MESSAGE, PRICE_CLARIFICATION, LiveReports, build_agent, configured_model, run_agent
 from .telemetry import invoke_model, observation, update as update_span
+from .planner import candidate
 from .routing import split_mixed_question
 from .web import EnergyWebSearch
 
@@ -114,7 +115,7 @@ def rewrite_followup(question, context, model):
     """Resolve references only; the graph still routes and verifies the rewritten question."""
     if not model or not context or monotonic() - context["time"] > CONTEXT_TTL_SECONDS:
         return question
-    if split_mixed_question(question)[1]:
+    if split_mixed_question(question)[1] or (candidate(question) and len(question) > 160):
         return question
     if len(question) > 400 or not FOLLOWUP_HINT.search(question):
         return question
