@@ -42,7 +42,7 @@ def checked_findings(synthesis, indexed, russian):
             continue
         if russian and not re.search("[А-Яа-яЁё]{2,}", finding.text):
             continue
-        if re.search(r"https?://|www\.|\[\d+\]", finding.text, re.I):
+        if re.search(r"compare_reports|search_reports|forecast_brent|market_update|инструмент\w* сравнения|https?://|www\.|\[\d+\]", finding.text, re.I):
             continue
         sources = [indexed[i - 1] for i in finding.sources]
         text = " ".join(f"{s['title']} {s['date']} {s['excerpt']}" for s in sources)

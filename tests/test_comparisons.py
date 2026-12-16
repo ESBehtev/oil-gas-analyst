@@ -2,7 +2,10 @@ import unittest
 from unittest.mock import Mock
 
 from analyst.agent import build_agent, run_agent
-from analyst.contracts import Retrieval
+from analyst.contracts import Evidence, Retrieval
+from analyst.skills import compare_result
+from analyst.telegram_bot import format_answer
+from analyst.agent import AgentAnswer
 from analyst.hybrid import HybridReportSearch
 from analyst.retrieval import PUBLISHERS, issue_date_range, search_scopes
 
@@ -20,6 +23,31 @@ def answer(question, rows):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_later_source_matches_year_and_keeps_citations(self):
+        q = "Сравни прогноз средней спотовой цены Brent на 2025 год в январском и июньском отчётах EIA за 2025 год"
+        def item(month, page, text):
+            return Evidence("report", "STEO", f"2025-{month}-10", f"https://www.eia.gov/{month}.pdf#page={page}", text)
+
+        table = "energy market indicators 2024 2025 2026 Brent crude oil spot price (dollars per barrel) $81 $74 $66"
+        prose = "We estimate the Brent crude oil price will average $66 per barrel (b) in 2025."
+        items = (item("01", 3, table), item("06", 24, prose.replace("2025", "2026")),
+                 item("05", 2, prose), item("06", 9, prose))
+        self.assertFalse(compare_result(q, Retrieval(items[:3], True)))
+        summary = compare_result(q, Retrieval(items, True))
+        reports = Mock()
+        reports.search.return_value = Retrieval(items, True)
+        model = Mock()
+        result = run_agent(q, build_agent(reports, model))
+        self.assertEqual(result.message, summary)
+        model.with_structured_output.return_value.invoke.assert_not_called()
+        self.assertIn("$66 [4]", summary)
+        self.assertIn("снижение на $8", summary)
+        text, = format_answer(AgentAnswer(summary, ("reports",), items, response_mode="comparison"))
+        self.assertIn("$66 [2]", text)
+        self.assertIn(items[3].locator, text)
+        self.assertNotIn(items[1].locator, text)
+        self.assertNotIn(items[2].locator, text)
+
     def test_shared_year(self):
         for phrase in ("между январским и июньским отчётами EIA за 2025 год",
                        "в STEO за январь и июнь 2025 года"):
