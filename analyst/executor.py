@@ -116,7 +116,7 @@ def execute(plan, reports, web, writer, model_name):
             growth_gap = b - a - gap
             base = f"{gap:+.2f}".replace(".", ",")
             growth = f"{growth_gap:+.2f}".replace(".", ",")
-            lines.append(f"Разница в оценках на {plan.year-1} год составляет {base} {unit}. "
+            lines.append(f"Разница в оценках на {plan.year-1} год составляет {base} {unit} "
                          f"Разница в ожидаемом приросте по округлённым уровням составляет "
                          f"{growth} {unit} [1] [2]")
     if not brent and all(found):
