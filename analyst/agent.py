@@ -22,6 +22,8 @@ from .grounding import checked_findings
 from .forecast import (SOURCE, StaleForecastData, active_dataset, backtest,
                        load_series, require_fresh_series, selected_points, shift_month, supply_scenario,
                        current_world_crude_supply, SUPPLY_SOURCE, ELASTICITY_SOURCE)
+from .planner import ResearchPlan, make_plan
+from .executor import execute
 from .skills import compare_result, select
 from .retrieval import LiveReports, issue_date_range, requested_publishers, LABELS, issue_month, search_scopes
 from .rag_agent import TableFact, annual_table_fact
@@ -148,6 +150,7 @@ class RequestUsage(BaseCallbackHandler):
 
 class State(TypedDict, total=False):
     question: str
+    plan: ResearchPlan | None
     route: Route
     steps: tuple[str, ...]
     retrieval: Retrieval
@@ -655,12 +658,30 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
             evidence = ()
         return {"answer": AgentAnswer(message, steps, evidence, prediction, response_mode)}
 
+    def plan_research(state):
+        plan = make_plan(state["question"], model) if isinstance(reports, LiveReports) else None
+        return {"plan": plan}
+
+    def execute_research(state):
+        try:
+            with observation("execute-research") as span:
+                message, steps, sources = execute(state["plan"], reports, web, writer, model_name)
+                update(span, metadata={"sources": len(sources), "steps": steps})
+                return {"answer": AgentAnswer(message, steps, sources, response_mode="comparison")}
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.warning("Research plan unavailable (%s)", type(exc).__name__)
+            return {"plan": None}
+
     graph = StateGraph(State)
+    graph.add_node("plan", plan_research)
+    graph.add_node("execute", execute_research)
     graph.add_node("route", route)
     graph.add_node("reports", build_report_agent(reports, reviewer, model_name))
     graph.add_node("forecast", forecast)
     graph.add_node("respond", respond)
-    graph.add_edge(START, "route")
+    graph.add_edge(START, "plan")
+    graph.add_conditional_edges("plan", lambda s: "execute" if s.get("plan") else "route", ["execute", "route"])
+    graph.add_conditional_edges("execute", lambda s: END if s.get("answer") else "route", [END, "route"])
     graph.add_conditional_edges("route", lambda state: state["route"].intent,
                                 {"outside": "respond", "help": "respond", "clarify_price": "respond", "education": "respond", "explain": "reports", "research": "reports",
                                  "fresh": "reports", "forecast": "forecast"})

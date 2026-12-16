@@ -495,7 +495,7 @@ class LiveReports:
             return self._search(question, hybrid=hybrid)
         return self._search(question, hybrid=hybrid, scope_question=scope_question)
 
-    def _search(self, question, *, hybrid, scope_question=None):
+    def snapshot(self):
         with self.lock:
             name = active_collection(self.client)
             if self.dataset_version != name:
@@ -504,6 +504,11 @@ class LiveReports:
                 self.records = records
                 self.searchers.clear()
                 self.dataset_version = name
+            return self.records
+
+    def _search(self, question, *, hybrid, scope_question=None):
+        with self.lock:
+            self.snapshot()
             return self._cached_search(question, hybrid, scope_question)
 
     def _cached_search(self, question, hybrid, scope_question):
