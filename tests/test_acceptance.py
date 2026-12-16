@@ -138,6 +138,8 @@ class Acceptance(unittest.TestCase):
         self.web.search.return_value = price_evidence(CSV, date(2026, 12, 14))
         a = self.ask("Сравни отчёт EIA о Brent и цену Brent сейчас")
         self.assertIn("web", a.steps)
+        self.assertIn("2026-12-01", a.message)
+        self.assertIn("77.00", a.message)
         self.assertIn("не подтвердил", a.message)
         self.assertFalse(
             any(e.kind == "web" for e in a.evidence),

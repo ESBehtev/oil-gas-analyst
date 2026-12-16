@@ -449,6 +449,10 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
         else:
             merged = current
         status = "" if result.sufficient else "Веб-поиск не подтвердил актуальные сведения."
+        if web_question and not result.sufficient and result.items and result.items[0].title == BRENT_TITLE:
+            quote = result.items[0]
+            status = ("Дневной ряд EIA/FRED не подтвердил текущую цену. "
+                      "Наблюдение старше пяти дней. " + quote.excerpt + "\n" + quote.locator)
         if price and re.search(r"\b(?:wti|urals|юралс)\b", state["question"], re.I):
             status = "Текущая котировка доступна только для Brent spot. Для WTI и Urals данных нет."
         return {"steps": steps, "retrieval": merged, "web_status": status}

@@ -15,7 +15,8 @@ from telegram.constants import ChatAction
 from telegram.ext import Application, CommandHandler, MessageHandler, filters
 
 from .agent import AgentAnswer, HELP_MESSAGE, PRICE_CLARIFICATION, LiveReports, build_agent, configured_model, run_agent
-from .telemetry import invoke_model
+from .telemetry import invoke_model, observation, update as update_span
+from .routing import split_mixed_question
 from .web import EnergyWebSearch
 
 
@@ -104,6 +105,8 @@ class FollowupRewrite(BaseModel):
 def rewrite_followup(question, context, model):
     """Resolve references only; the graph still routes and verifies the rewritten question."""
     if not model or not context or monotonic() - context["time"] > CONTEXT_TTL_SECONDS:
+        return question
+    if split_mixed_question(question)[1]:
         return question
     if len(question) > 400 or not FOLLOWUP_HINT.search(question):
         return question
@@ -230,9 +233,16 @@ def build_application(token, owner_id, graph, model=None, *, public=False, daily
         resolved, immediate = resolve_followup(question, context.chat_data.get("last_turn"))
         typing = asyncio.create_task(typing_indicator(context.bot, update.effective_chat.id))
         try:
-            if immediate is None and resolved == question:
-                resolved = await asyncio.to_thread(rewrite_followup, question, context.chat_data.get("last_turn"), model)
-            result = immediate or await asyncio.to_thread(run_agent, resolved, graph, channel="telegram")
+            with observation("telegram-turn") as span:
+                original = resolved
+                if immediate is None and resolved == question:
+                    resolved = await asyncio.to_thread(rewrite_followup, question, context.chat_data.get("last_turn"), model)
+                update_span(span, metadata={
+                    "rewrite_applied": resolved != original,
+                    "context_resolved": original != question,
+                    "mixed_query": bool(split_mixed_question(resolved)[1]),
+                })
+                result = immediate or await asyncio.to_thread(run_agent, resolved, graph, channel="telegram")
         except Exception as error:
             logger.warning("Agent request failed (%s)", type(error).__name__)
             await message.reply_text("Аналитик временно недоступен. Попробуйте позже.")
