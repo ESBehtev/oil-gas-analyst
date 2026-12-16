@@ -542,14 +542,19 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                         "Текущая дата задаётся в поле current_date_utc; не определяй её самостоятельно. "
                         "Различай цену спот и фьючерсный контракт, период средней цены и дату наблюдения."
                     )
-                    for skill in select(question, steps):
+                    report_part, web_part = split_mixed_question(question)
+                    synthesis_steps = steps
+                    if state.get("web_status") and web_part and oil_price_question(web_part):
+                        question = report_part
+                        synthesis_steps = ("reports",)
+                    for skill in select(question, synthesis_steps):
                         instructions += "\n" + skill.instructions
                     if russian_question:
                         instructions += (
                             "\nВсе поля findings.text напиши по-русски. Названия отчётов, "
                             "организаций и марки нефти можно сохранить в оригинале."
                         )
-                    payload = json.dumps({"question": state["question"], "evidence": indexed,
+                    payload = json.dumps({"question": question, "evidence": indexed,
                                           "current_date_utc": datetime.now(timezone.utc).date().isoformat()},
                                          ensure_ascii=False)
                     instructions += (
