@@ -25,7 +25,7 @@ from scripts.report_sources import IEA_TITLE, IEA_URL, OPEC_METADATA, iea_highli
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def write_jsonl(path, records):
@@ -60,6 +60,11 @@ def update_issue(metadata, reports, output, pinned, opener):
                 pdf, **{key: metadata[key] for key in ("title", "date", "url")}
             )
         ]
+        from scripts.enrich_price_tables import enrich
+        chunks, table_errors, _ = enrich(chunks, reports)
+        if table_errors:
+            shard.parent.mkdir(parents=True, exist_ok=True)
+            shard.with_suffix(".tables-errors.json").write_text(json.dumps(table_errors, ensure_ascii=False))
         if not chunks:
             raise ValueError("PDF has no extractable text")
         shard.parent.mkdir(parents=True, exist_ok=True)

@@ -29,7 +29,14 @@ def metric(question):
 
 
 def figure(key, text, date):
+    text = " ".join(text.split())
     kind, year = key
+    if kind == "brent":
+        row = re.search(r"Brent crude oil spot price \(dollars per barrel\)\. ([^\n]+)", text, re.I)
+        if row:
+            cell = re.search(rf"\b{year}: \$?(\d+(?:\.\d+)?)", row[1])
+            if cell:
+                return Decimal(cell[1]), row.start()
     if kind == "brent":
         match = BRENT.search(text)
         if match and year in match[1].split():
