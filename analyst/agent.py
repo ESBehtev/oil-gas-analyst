@@ -529,10 +529,16 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
         elif result.sufficient and result.items:
             message = "Найдены материалы по запросу."
             question = state["question"]
-            summary = compare_result(question, result) if intent == "research" and "web" not in steps else ""
+            report_part, web_part = split_mixed_question(question)
+            summary = compare_result(report_part, result) if intent == "research" else ""
             if summary:
                 message, response_mode = summary, "comparison"
-            if writer:
+            needs_detail = web_part or re.search(
+                r"почему|объясн|причин|фактор|влия|обуслов|связан|метод|аналит|коммент|"
+                r"риски|спрос|предложени|добыч|запас|процент|%|подроб|кроме|дополн|страниц|сценари",
+                report_part, re.I,
+            )
+            if writer and (not summary or needs_detail):
                 indexed = indexed_evidence(result.items)
                 try:
                     russian_question = bool(RUSSIAN_WORD.search(state["question"]))
@@ -542,13 +548,19 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                         "Текущая дата задаётся в поле current_date_utc; не определяй её самостоятельно. "
                         "Различай цену спот и фьючерсный контракт, период средней цены и дату наблюдения."
                     )
-                    report_part, web_part = split_mixed_question(question)
                     synthesis_steps = steps
                     if state.get("web_status") and web_part and oil_price_question(web_part):
                         question = report_part
                         synthesis_steps = ("reports",)
                     for skill in select(question, synthesis_steps):
-                        instructions += "\n" + skill.instructions
+                        instructions += "\n" + "\n".join(
+                            line for line in skill.instructions.splitlines() if not line.startswith("Инструмент MCP")
+                        )
+                    instructions += (
+                        "\nОтвечай кратко, один вывод на каждый пункт вопроса, без повторов. "
+                        "Не упоминай инструменты, программы и процесс поиска. Ссылки только в sources. "
+                        "Если нет расчёта, приведи проверенные значения без технических пояснений."
+                    )
                     if russian_question:
                         instructions += (
                             "\nВсе поля findings.text напиши по-русски. Названия отчётов, "
@@ -565,7 +577,7 @@ def build_agent(reports: Search, model=None, web: Search | None = None):
                     )
                     if summary:
                         instructions += ("\nЧисленное сравнение уже рассчитано и будет показано отдельно. "
-                                         "Не повторяй его. Добавь только запрошенные причины или различия "
+                                         "Не повторяй его. Добавь запрошенные свежие данные, причины или различия "
                                          "методик, подтверждённые источниками. Если дополнить нечего, "
                                          "верни пустой список выводов.")
                     synthesis = invoke_model(writer, [("system", instructions), ("human", payload)],

@@ -44,7 +44,15 @@ async def typing_indicator(bot, chat_id):
 
 
 def format_answer(answer: AgentAnswer) -> list[str]:
-    parts = [answer.message]
+    evidence_items = answer.evidence
+    message = answer.message
+    if answer.response_mode in ("model", "comparison"):
+        used = sorted({int(i) for i in re.findall(r"\[(\d+)\]", message)})
+        if used and all(1 <= i <= len(evidence_items) for i in used):
+            evidence_items = [evidence_items[i - 1] for i in used]
+            numbering = {old: new for new, old in enumerate(used, 1)}
+            message = re.sub(r"\[(\d+)\]", lambda m: f"[{numbering[int(m[1])]}]", message)
+    parts = [message]
     if answer.forecast:
         forecast = answer.forecast
         methods = {"naive": "последняя известная цена", "holt": "сглаживание Холта",
@@ -61,7 +69,7 @@ def format_answer(answer: AgentAnswer) -> list[str]:
         parts.append("\n".join(rows))
     if answer.evidence:
         sources = []
-        for index, evidence in enumerate(answer.evidence, 1):
+        for index, evidence in enumerate(evidence_items, 1):
             sources.append(f"[{index}] {evidence.title} · {'Отчёт' if evidence.kind == 'report' else 'Веб'} · {evidence.date}\n{evidence.locator}")
             if answer.response_mode == "local" and evidence.excerpt not in answer.message:
                 sources.append(evidence.excerpt[:750])

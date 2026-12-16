@@ -7,6 +7,9 @@ from .contracts import Evidence, Retrieval
 BRENT = re.compile(
     r"energy market indicators ((?:20\d\d ){2}20\d\d) Brent crude oil spot price "
     r"\(dollars per barrel\) (\$\d+(?:\.\d+)? \$\d+(?:\.\d+)? \$\d+(?:\.\d+)?)(?=\s|$)", re.I)
+BRENT_PROSE = re.compile(
+    r"Brent (?:crude oil )?(?:spot )?price will average \$(\d+(?:\.\d+)?) "
+    r"per barrel(?: \(b\))? in (20\d\d)\b", re.I)
 LIQUIDS = re.compile(
     r"Global liquid fuels consumption (falls|rises|declines|increases) by "
     r"(\d+(?:\.\d+)?) million b/d (this year|in 20\d\d)", re.I)
@@ -19,7 +22,7 @@ def metric(question):
     years = set(re.findall(r"\bна\s+(20\d\d)\b", question, re.I))
     if len(years) != 1 or re.search(r"квартал|фьючерс|WTI|Urals", question, re.I):
         return None
-    if re.search(r"\bBrent\b", question, re.I) and re.search(r"средн\w* цен", question, re.I):
+    if re.search(r"\bBrent\b", question, re.I) and re.search(r"средн\w* (?:спотов\w* )?цен", question, re.I):
         return "brent", years.pop()
     if re.search(r"рост|прирост|измен|сниж|увелич", question, re.I) and re.search(r"миров\w* спрос\w* на нефть", question, re.I):
         return "demand", years.pop()
@@ -31,6 +34,9 @@ def figure(key, text, date):
         match = BRENT.search(text)
         if match and year in match[1].split():
             return Decimal(match[2].split()[match[1].split().index(year)][1:]), match.start()
+        for match in BRENT_PROSE.finditer(text):
+            if match[2] == year:
+                return Decimal(match[1]), match.start()
     else:
         for match in LIQUIDS.finditer(text):
             period = date[:4] if match[3].lower() == "this year" else match[3][-4:]
@@ -53,7 +59,7 @@ def prioritize(key, records, result, limit):
     return result
 
 
-def comparison(key, items):
+def comparison(key, items, refs=(1, 2)):
     if not key or len(items) < 2:
         return ""
     a, b = items[:2]
@@ -66,11 +72,11 @@ def comparison(key, items):
     if key[0] == "brent" and a.date < b.date and all("eia.gov/" in e.locator for e in (a, b)):
         change = "снижение на" if x > y else "рост на" if y > x else "изменение на"
         return (f"Средняя цена Brent на {year} год по прогнозам EIA: "
-                f"{a.date} — ${x} [1], {b.date} — ${y} [2]. "
+                f"{a.date} — ${x} [{refs[0]}], {b.date} — ${y} [{refs[1]}]. "
                 f"По округлённым значениям {change} ${abs(y-x)} за баррель.")
     if key[0] == "demand" and "eia.gov/" in a.locator and "opec.org/" in b.locator:
         leader = "Выше оценка OPEC" if y > x else "Выше оценка EIA" if x > y else "Оценки равны"
-        return (f"Изменение спроса в {year} году, млн барр./сут.: EIA ({a.date}) {x:+} [1], "
-                f"OPEC ({b.date}) {y:+} [2]. {leader}. Разница — {abs(y-x)} млн барр./сут. "
+        return (f"Изменение спроса в {year} году, млн барр./сут.: EIA ({a.date}) {x:+} [{refs[0]}], "
+                f"OPEC ({b.date}) {y:+} [{refs[1]}]. {leader}. Разница — {abs(y-x)} млн барр./сут. "
                 "Сравнение ориентировочное: EIA учитывает жидкое топливо, OPEC — нефть.")
     return ""

@@ -44,8 +44,19 @@ def compare_result(question, result):
     parts = search_scopes(question)
     if len(parts) != 2 or not result.sufficient or len(result.items) < 2:
         return ""
-    for part, item in zip(parts, result.items):
+    key = metric(question)
+    if not key:
+        return ""
+    def candidates(part):
         bounds = issue_date_range(part)
-        if bounds and bounds[0][:7] != issue_month(asdict(item)):
-            return ""
-    return comparison(metric(question), result.items)
+        return [(i, item) for i, item in enumerate(result.items, 1)
+                if item.kind == "report" and (not bounds or bounds[0][:7] == issue_month(asdict(item)))]
+
+    right = candidates(parts[1])
+    for i, first in candidates(parts[0]):
+        for j, second in right:
+            if i != j:
+                summary = comparison(key, (first, second), (i, j))
+                if summary:
+                    return summary
+    return ""
