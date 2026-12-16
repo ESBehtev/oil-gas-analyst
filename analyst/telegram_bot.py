@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 from telegram import LinkPreviewOptions, ReplyKeyboardMarkup, Update
 from telegram.constants import ChatAction
-from telegram.ext import Application, CommandHandler, MessageHandler, filters
+from telegram.ext import Application, CommandHandler, Defaults, MessageHandler, filters
 
 from .agent import AgentAnswer, HELP_MESSAGE, PRICE_CLARIFICATION, LiveReports, build_agent, configured_model, run_agent
 from .telemetry import invoke_model, observation, update as update_span
@@ -194,7 +194,7 @@ def next_context(question, result):
             "question": question[:400], "answer": result.message[:1200]}
 
 def build_application(token, owner_id, graph, model=None, *, public=False, daily_limit=60):
-    application = Application.builder().token(token).build()
+    application = Application.builder().token(token).defaults(Defaults(do_quote=True)).build()
     owner_chat = filters.ChatType.PRIVATE & (filters.ALL if public else filters.User(user_id=owner_id))
     usage = {"date": None, "count": 0}
 
