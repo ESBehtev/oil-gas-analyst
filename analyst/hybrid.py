@@ -94,7 +94,7 @@ def local_reranker():
 
 def rerank(question, records):
     return local_reranker().predict([(question, record["text"]) for record in records],
-                                    batch_size=4, show_progress_bar=False)
+                                    batch_size=16, show_progress_bar=False)
 
 
 class HybridReportSearch(ReportSearch):

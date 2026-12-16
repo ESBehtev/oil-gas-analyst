@@ -53,6 +53,11 @@ def reconcile(plan, question, today):
     """Preserve explicit requested outputs even when the planner drops a clause."""
     if plan.metric == "unsupported":
         return None
+    if plan.metric.startswith("demand") and not (
+        re.search(r"eia|steo|американ|энергетическ", question, re.I)
+        and re.search(r"opec|опек|картел", question, re.I)
+    ):
+        return None
     if re.search(r"следующ\w* год", question, re.I) and plan.year != today.year + 1:
         return None
     if str(plan.year) not in question and plan.year not in (today.year, today.year + 1):

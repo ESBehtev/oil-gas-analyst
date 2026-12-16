@@ -34,7 +34,9 @@ def table_chunks(text, page_record):
             raise ValueError(f"Missing unit on {page_record['locator']}: {label}")
         cells = "; ".join(f"{year}: {value}" for year, value in zip(years, values, strict=True))
         rows.append({**page_record, "id": f"{page_record['id']}:table-v1:{len(rows)}",
-                     "text": f"{label}. {cells}."})
+                     "text": f"{label}. {cells}.",
+                     "table": {"parser": "steo-overview-v1", "metric": label,
+                               "aggregation": "annual", "values": dict(zip(years, values, strict=True))}})
     if table[end:].strip() or not rows:
         raise ValueError(f"Incomplete table on {page_record['locator']}")
     return rows

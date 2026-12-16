@@ -509,6 +509,10 @@ class LiveReports:
     def _search(self, question, *, hybrid, scope_question=None):
         with self.lock:
             self.snapshot()
+            from .price_tables import lookup_opec
+            structured = lookup_opec(scope_question or question, self.records, DATASET.parents[2] / "reports")
+            if structured is not None:
+                return structured
             return self._cached_search(question, hybrid, scope_question)
 
     def _cached_search(self, question, hybrid, scope_question):
